@@ -1,5 +1,7 @@
 name: Deploy API to Azure Functions
 
+# Deploys the API using GitHub OIDC federation.
+
 on:
   push:
     branches: [main]
