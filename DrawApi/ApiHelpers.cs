@@ -23,6 +23,9 @@ internal static class ApiHelpers
     {
         var response = request.CreateResponse(status);
         response.Headers.Add("Content-Type", "application/json");
+        response.Headers.Add("Access-Control-Allow-Origin", "*");
+        response.Headers.Add("Access-Control-Allow-Headers", "content-type, authorization");
+        response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         await response.WriteStringAsync(JsonSerializer.Serialize(body, JsonOptions));
         return response;
     }
