@@ -34,8 +34,8 @@ jobs:
           tenant-id: fc2af880-bca1-446d-96d5-f3b62a1d9d1f
           subscription-id: 3ac462a9-2028-4ab7-bcd5-2f5ab1688e6f
 
-      - name: Build
-        run: dotnet build DrawApi/DrawApi.csproj --configuration Release --output ./api-output
+      - name: Publish
+        run: dotnet publish DrawApi/DrawApi.csproj --configuration Release --output ./api-output
 
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@v1
