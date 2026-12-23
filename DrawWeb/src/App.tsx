@@ -15,10 +15,37 @@ import {
   type Project,
   type ProjectMember,
   type ProjectSummary,
+  type SignedInUser,
 } from './api'
 import './App.css'
 
 const DEMO_PROJECT_ID = '20000000-0000-0000-0000-000000000001'
+
+function getSignedInUser(): SignedInUser {
+  const stored = sessionStorage.getItem('drawinghub-user')
+  if (stored) {
+    try {
+      return JSON.parse(stored) as SignedInUser
+    } catch {
+      sessionStorage.removeItem('drawinghub-user')
+    }
+  }
+  return {
+    userId: '10000000-0000-0000-0000-000000000001',
+    displayName: 'Demo Project Administrator',
+    email: 'demo.user@example.com',
+    isActive: true,
+  }
+}
+
+function getInitials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('')
+}
 
 type IconName =
   | 'grid'
@@ -243,6 +270,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
       } else if (mode === 'sign-in') {
         const result = await login(String(form.get('email') ?? ''), String(form.get('password') ?? ''))
         sessionStorage.setItem('drawinghub-token', result.accessToken)
+        sessionStorage.setItem('drawinghub-user', JSON.stringify(result.user))
         navigate(`/projects/${DEMO_PROJECT_ID}/dashboard`)
         return
       } else {
@@ -309,6 +337,8 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
 
 function AppShell({ projectId, active, children }: { projectId: string; active: string; children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const user = getSignedInUser()
+  const initials = getInitials(user.displayName)
   const nav = [
     ['dashboard', 'grid', 'Overview'],
     ['drawings', 'layers', 'Drawing register'],
@@ -336,7 +366,7 @@ function AppShell({ projectId, active, children }: { projectId: string; active: 
         <div className="sidebar-bottom">
           <div className="health-mini"><span className="online" /><div><small>Workspace</small><strong>All systems normal</strong></div></div>
           <button className="user-menu" onClick={() => { sessionStorage.clear(); navigate('/sign-in') }}>
-            <span className="user-avatar">AS</span><span><strong>Asha Sharma</strong><small>Project Admin</small></span><Icon name="logout" size={18} />
+            <span className="user-avatar">{initials}</span><span><strong>{user.displayName}</strong><small>Project Admin</small></span><Icon name="logout" size={18} />
           </button>
         </div>
       </aside>
@@ -344,7 +374,7 @@ function AppShell({ projectId, active, children }: { projectId: string; active: 
         <header className="workspace-header">
           <button className="mobile-menu" onClick={() => setMobileOpen(!mobileOpen)}><Icon name={mobileOpen ? 'close' : 'menu'} /></button>
           <div className="header-search"><Icon name="search" size={18} /><input placeholder="Search drawings, revisions, team…" aria-label="Workspace search" /><kbd>⌘ K</kbd></div>
-          <div className="header-actions"><button className="icon-button" aria-label="Notifications"><span className="notification-dot" /><Icon name="activity" /></button><button className="header-avatar">AS</button></div>
+          <div className="header-actions"><button className="icon-button" aria-label="Notifications"><span className="notification-dot" /><Icon name="activity" /></button><button className="header-avatar" title={user.displayName}>{initials}</button></div>
         </header>
         <div className="workspace-content">{children}</div>
       </main>
@@ -372,6 +402,8 @@ function ProjectsPage() {
 function DashboardPage({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<Project | null>(null)
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
+  const user = getSignedInUser()
+  const firstName = user.displayName.split(/\s+/)[0] || 'there'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -393,7 +425,7 @@ function DashboardPage({ projectId }: { projectId: string }) {
       {!loading && dashboard && project && (
         <>
           <div className="page-heading dashboard-heading">
-            <div><span className="breadcrumb">Projects / {project.projectCode}</span><h1>Good morning, Asha.</h1><p>Here’s what’s happening across {project.name}.</p></div>
+            <div><span className="breadcrumb">Projects / {project.projectCode}</span><h1>Good morning, {firstName}.</h1><p>Here’s what’s happening across {project.name}.</p></div>
             <div className="quick-actions">
               <button className="button ghost" onClick={() => navigate(`/projects/${projectId}/team`)}><Icon name="users" /> Invite</button>
               <button className="button primary" onClick={() => navigate(`/projects/${projectId}/drawings/new`)}><Icon name="plus" /> Add drawing</button>

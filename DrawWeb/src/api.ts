@@ -118,6 +118,13 @@ export interface ProjectMember {
   canDownload: boolean
 }
 
+export interface SignedInUser {
+  userId: string
+  displayName: string
+  email: string
+  isActive: boolean
+}
+
 export function getProjects() {
   return request<{ items: ProjectSummary[] }>('/v1/projects')
 }
@@ -143,7 +150,7 @@ export function getDashboard(projectId: string) {
 }
 
 export function login(email: string, password: string) {
-  return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string }>('/v1/auth/login', {
+  return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string; user: SignedInUser }>('/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   })
