@@ -164,7 +164,7 @@ export function registerProject(payload: {
   contactPhone: string
   city: string
 }) {
-  return request<{ projectId: string; userId: string; status: string }>('/v1/auth/register-project', {
+  return request<{ projectId: string; projectCode: string; userId: string; status: string; verificationRequired: boolean }>('/v1/auth/register-project', {
     method: 'POST',
     body: JSON.stringify(payload),
   })

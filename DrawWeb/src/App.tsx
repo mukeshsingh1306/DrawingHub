@@ -258,7 +258,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
     const form = new FormData(event.currentTarget)
     try {
       if (isRegister) {
-        await registerProject({
+        const result = await registerProject({
           projectName: String(form.get('projectName') ?? ''),
           projectCode: String(form.get('projectCode') ?? ''),
           contactPersonName: String(form.get('contactPersonName') ?? ''),
@@ -266,7 +266,17 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
           contactPhone: String(form.get('contactPhone') ?? ''),
           city: String(form.get('city') ?? ''),
         })
-        setMessage('Project registration submitted. Verification is pending.')
+        const displayName = String(form.get('contactPersonName') ?? 'Project Administrator')
+        const email = String(form.get('contactEmail') ?? '')
+        sessionStorage.setItem('drawinghub-token', 'demo-access-token')
+        sessionStorage.setItem('drawinghub-user', JSON.stringify({
+          userId: result.userId,
+          displayName,
+          email,
+          isActive: true,
+        }))
+        navigate(`/projects/${result.projectId}/dashboard`)
+        return
       } else if (mode === 'sign-in') {
         const result = await login(String(form.get('email') ?? ''), String(form.get('password') ?? ''))
         sessionStorage.setItem('drawinghub-token', result.accessToken)
