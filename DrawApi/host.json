@@ -15,7 +15,9 @@
         "allowedOrigins": [
           "http://localhost:5173",
           "http://127.0.0.1:5173",
-          "https://localhost:8081"
+          "https://localhost:8081",
+          "https://gentle-bay-0e513a000.6.azurestaticapps.net",
+          "https://victorious-flower-06149a610.8.azurestaticapps.net"
         ]
       }
     }
