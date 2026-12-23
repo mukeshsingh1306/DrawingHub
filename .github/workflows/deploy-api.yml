@@ -26,6 +26,9 @@ jobs:
 
       - name: Build
         run: dotnet build DrawApi/DrawApi.csproj --configuration Release --output ./api-output
+      
+      - name: publish
+        run: dotnet publish DrawApi/DrawApi.csproj --configuration Release --output ./api-output
 
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@v1
