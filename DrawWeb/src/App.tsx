@@ -152,7 +152,7 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
 function LandingPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [search, setSearch] = useState('')
-  useEffect(() => { getHealth().then(setHealth).catch(() => setHealth({ status: 'degraded', database: 'DrawHub' })) }, [])
+  useEffect(() => { getHealth().then(setHealth).catch(() => setHealth({ status: 'offline', database: 'DrawHub' })) }, [])
 
   const filtered = search.trim()
     ? ['A-101 · Ground Floor Plan', 'S-204 · Typical Floor Framing', 'M-033 · HVAC Riser']

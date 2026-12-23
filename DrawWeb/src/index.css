@@ -1,17 +1,17 @@
 :root {
   font-family: Inter, "Segoe UI", Arial, sans-serif;
-  color: #172033;
-  background: #f7f8fb;
+  color: #18233a;
+  background: #f6f8fc;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --ink: #172033;
-  --muted: #68738a;
-  --line: #e5e9f1;
-  --blue: #3157d5;
-  --navy: #111b36;
-  --green: #1d966f;
-  --amber: #b7791f;
+  --ink: #18233a;
+  --muted: #718096;
+  --line: #e1e7f1;
+  --blue: #3559c7;
+  --navy: #111a31;
+  --green: #168265;
+  --amber: #c38a34;
 }
 
 * { box-sizing: border-box; }

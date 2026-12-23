@@ -51,6 +51,9 @@ public sealed class HealthFunction
     {
         var response = request.CreateResponse(statusCode);
         response.Headers.Add("Content-Type", "application/json");
+        response.Headers.Add("Access-Control-Allow-Origin", "*");
+        response.Headers.Add("Access-Control-Allow-Headers", "content-type, authorization");
+        response.Headers.Add("Access-Control-Allow-Methods", "GET, OPTIONS");
 
         var json = JsonSerializer.Serialize(
             body,

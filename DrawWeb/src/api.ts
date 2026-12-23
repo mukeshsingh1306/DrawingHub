@@ -1,5 +1,5 @@
 export interface HealthResponse {
-  status: 'healthy' | 'degraded' | 'unconfigured';
+  status: 'healthy' | 'degraded' | 'unconfigured' | 'offline';
   database: string;
   sqlErrorNumber?: number | null;
 }
@@ -11,11 +11,10 @@ export async function getHealth(): Promise<HealthResponse> {
     headers: { Accept: 'application/json' },
   });
 
-  if (!response.ok) {
-    throw new Error(`DrawApi returned ${response.status}`);
-  }
-
-  return response.json() as Promise<HealthResponse>;
+  return response.json().catch(() => ({
+    status: 'offline',
+    database: 'DrawHub',
+  })) as Promise<HealthResponse>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
