@@ -1,22 +1,23 @@
 {
-    "version": "2.0",
-    "extensions": {
-        "http": {
-            "cors": {
-                "allowedOrigins": [
-                    "http://localhost:5173",
-                    "http://localhost:8081"
-                ]
-            }
-        }
-    },
-    "logging": {
-        "applicationInsights": {
-            "samplingSettings": {
-                "isEnabled": true,
-                "excludedTypes": "Request"
-            },
-            "enableLiveMetricsFilters": true
-        }
+  "version": "2.0",
+  "logging": {
+    "applicationInsights": {
+      "samplingSettings": {
+        "isEnabled": true,
+        "excludedTypes": "Request"
+      },
+      "enableLiveMetricsFilters": true
     }
+  },
+  "extensions": {
+    "http": {
+      "cors": {
+        "allowedOrigins": [
+          "http://localhost:5173",
+          "http://127.0.0.1:5173",
+          "https://localhost:8081"
+        ]
+      }
+    }
+  }
 }

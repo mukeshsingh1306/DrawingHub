@@ -11,4 +11,15 @@ builder.Services
     .AddApplicationInsightsTelemetryWorkerService()
     .ConfigureFunctionsApplicationInsights();
 
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("DrawingHubCors", policy =>
+        policy.WithOrigins(
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "https://localhost:8081")
+            .AllowAnyHeader()
+            .AllowAnyMethod());
+});
+
 builder.Build().Run();

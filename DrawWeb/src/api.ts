@@ -17,3 +17,148 @@ export async function getHealth(): Promise<HealthResponse> {
 
   return response.json() as Promise<HealthResponse>;
 }
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = sessionStorage.getItem('drawinghub-token')
+  const response = await fetch(`${apiUrl}${path}`, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...init?.headers,
+    },
+  })
+
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`
+    let message = `DrawApi returned ${response.status}`
+    try {
+      const body = await response.json() as { code?: string; title?: string; message?: string }
+      code = body.code ?? code
+      message = body.title ?? body.message ?? message
+    } catch {
+      // Keep the HTTP fallback for non-JSON responses.
+    }
+    throw new Error(`${code}: ${message}`)
+  }
+
+  return response.json() as Promise<T>
+}
+
+export interface ProjectSummary {
+  projectId: string
+  projectCode: string
+  name: string
+  description: string | null
+  status: string
+  updatedAtUtc: string
+}
+
+export interface Project extends ProjectSummary {
+  addressLine1?: string
+  city?: string
+  state?: string
+  postalCode?: string
+  country?: string
+  contactPersonName: string
+  contactEmail: string
+  contactPhone: string
+}
+
+export interface CurrentRevision {
+  revisionId: string
+  revisionCode: string
+  status: string
+  isCurrent: boolean
+}
+
+export interface Drawing {
+  drawingId: string
+  projectId: string
+  drawingNumber: string
+  title: string
+  description?: string
+  discipline?: string
+  building?: string
+  block?: string
+  zone?: string
+  package?: string
+  projectPhase?: string
+  scale?: string
+  sheetSize?: string
+  units?: string
+  currentRevision?: CurrentRevision | null
+  hasNewerRevisionPending?: boolean
+}
+
+export interface Dashboard {
+  projectId: string
+  totalDrawings: number
+  currentGfcDrawings: number
+  newerRevisionPendingCount: number
+  revisionsAwaitingReview: number
+  revisionsAwaitingApproval: number
+  recentUploads: unknown[]
+  recentWorkflowEvents: unknown[]
+  pendingActions: unknown[]
+}
+
+export interface ProjectMember {
+  projectUserId: string
+  userId: string
+  displayName: string
+  email: string
+  role: string
+  status: string
+  canUpload: boolean
+  canReview: boolean
+  canApprove: boolean
+  canReleaseGfc: boolean
+  canDownload: boolean
+}
+
+export function getProjects() {
+  return request<{ items: ProjectSummary[] }>('/v1/projects')
+}
+
+export function getProject(projectId: string) {
+  return request<Project>(`/v1/projects/${projectId}`)
+}
+
+export function getProjectMembers(projectId: string) {
+  return request<{ items: ProjectMember[] }>(`/v1/projects/${projectId}/members`)
+}
+
+export function getDrawings(projectId: string) {
+  return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings`)
+}
+
+export function getDrawing(projectId: string, drawingId: string) {
+  return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`)
+}
+
+export function getDashboard(projectId: string) {
+  return request<Dashboard>(`/v1/projects/${projectId}/dashboard`)
+}
+
+export function login(email: string, password: string) {
+  return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string }>('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  })
+}
+
+export function registerProject(payload: {
+  projectName: string
+  projectCode: string
+  contactPersonName: string
+  contactEmail: string
+  contactPhone: string
+  city: string
+}) {
+  return request<{ projectId: string; userId: string; status: string }>('/v1/auth/register-project', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
