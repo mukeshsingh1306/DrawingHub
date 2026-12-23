@@ -1,10 +1,14 @@
 .landing { min-height: 100vh; background: #fbfcff; overflow: hidden; }
 .public-nav { height: 76px; max-width: 1240px; margin: 0 auto; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 20; }
-.brand { border: 0; background: transparent; display: inline-flex; align-items: center; gap: 11px; color: var(--ink); font-size: 20px; font-weight: 800; letter-spacing: -.5px; }
+.brand { border: 0; background: transparent; display: inline-flex; align-items: center; color: var(--ink); font-size: 24px; font-weight: 800; letter-spacing: -.7px; }
+.brand-lockup { display: inline-grid; justify-items: start; gap: 5px; }
+.brand-name { display: inline-flex; align-items: center; gap: 12px; line-height: 1; }
+.brand-lockup small { margin-left: 56px; color: #8993a7; font-size: 9px; font-weight: 700; letter-spacing: .35px; line-height: 1; white-space: nowrap; }
+.brand-lockup-light small { color: #aeb8d1; }
 .brand-accent { color: var(--blue); }
-.brand-mark { width: 34px; height: 34px; border-radius: 10px; background: var(--navy); display: grid; grid-template-columns: repeat(3, 4px); align-items: end; justify-content: center; gap: 3px; padding-bottom: 8px; box-shadow: 0 8px 20px rgba(17,27,54,.16); }
+.brand-mark { width: 44px; height: 44px; border-radius: 12px; background: var(--navy); display: grid; grid-template-columns: repeat(3, 5px); align-items: end; justify-content: center; gap: 4px; padding-bottom: 10px; box-shadow: 0 10px 24px rgba(17,27,54,.18); }
 .brand-mark span { display: block; width: 4px; background: #fff; border-radius: 3px; }
-.brand-mark span:nth-child(1) { height: 10px; }.brand-mark span:nth-child(2) { height: 17px; }.brand-mark span:nth-child(3) { height: 13px; }
+.brand-mark span:nth-child(1) { height: 13px; }.brand-mark span:nth-child(2) { height: 22px; }.brand-mark span:nth-child(3) { height: 17px; }
 .nav-actions { display: flex; align-items: center; gap: 8px; }
 .nav-link, .text-button { border: 0; background: transparent; color: #4d5870; padding: 10px 12px; font-weight: 700; }
 .nav-link:hover { color: var(--blue); }

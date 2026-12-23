@@ -111,13 +111,24 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`status-pill ${key}`}><span className="status-dot" />{status}</span>
 }
 
+function Brand({ light = false }: { light?: boolean }) {
+  return (
+    <span className={`brand-lockup ${light ? 'brand-lockup-light' : ''}`}>
+      <span className="brand-name">
+        <span className="brand-mark"><span /><span /><span /></span>
+        <span>Drawing<span className="brand-accent">Hub</span></span>
+      </span>
+      <small>Powered by MAI Technologies</small>
+    </span>
+  )
+}
+
 function TopNav({ authenticated = false }: { authenticated?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <nav className="public-nav">
       <button className="brand" onClick={() => navigate('/')} aria-label="DrawingHub home">
-        <span className="brand-mark"><span /><span /><span /></span>
-        <span>Drawing<span className="brand-accent">Hub</span></span>
+        <Brand />
       </button>
       <button className="nav-menu" onClick={() => setOpen(!open)} aria-label="Toggle navigation">
         <Icon name={open ? 'close' : 'menu'} />
@@ -304,7 +315,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
   return (
     <div className="auth-shell">
       <aside className="auth-aside">
-        <button className="brand brand-light" onClick={() => navigate('/')}><span className="brand-mark"><span /><span /><span /></span><span>Drawing<span className="brand-accent">Hub</span></span></button>
+        <button className="brand brand-light" onClick={() => navigate('/')}><Brand light /></button>
         <div className="auth-quote">
           <span className="quote-mark">“</span>
           <blockquote>Every team should know exactly what to build from.</blockquote>
@@ -359,7 +370,7 @@ function AppShell({ projectId, active, children }: { projectId: string; active: 
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
-        <button className="brand sidebar-brand" onClick={() => navigate('/projects')}><span className="brand-mark"><span /><span /><span /></span><span>Drawing<span className="brand-accent">Hub</span></span></button>
+        <button className="brand sidebar-brand" onClick={() => navigate('/projects')}><Brand /></button>
         <div className="project-switcher" onClick={() => navigate('/projects')} role="button" tabIndex={0}>
           <span className="project-avatar"><Icon name="building" size={18} /></span>
           <span><small>Current project</small><strong>DrawingHub Tower</strong></span>
