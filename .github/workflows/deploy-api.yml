@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   deploy:
@@ -24,15 +25,18 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: 607c6be6-c5b5-4710-a4bc-1b5a79aca594
+          tenant-id: fc2af880-bca1-446d-96d5-f3b62a1d9d1f
+          subscription-id: 3ac462a9-2028-4ab7-bcd5-2f5ab1688e6f
+
       - name: Build
         run: dotnet build DrawApi/DrawApi.csproj --configuration Release --output ./api-output
-      
-      - name: publish
-        run: dotnet publish DrawApi/DrawApi.csproj -c Release -o ./output
 
       - name: Deploy to Azure Functions
         uses: Azure/functions-action@v1
         with:
           app-name: drawinghub-api
           package: ./api-output
-          publish-profile: ${{ secrets.AZURE_FUNCTIONAPP_PUBLISH_PROFILE }}
