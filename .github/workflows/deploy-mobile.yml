@@ -1,0 +1,48 @@
+name: Deploy Mobile Web to Azure Static Web Apps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "DrawMobile/**"
+      - ".github/workflows/deploy-mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.13.0
+          cache: npm
+          cache-dependency-path: DrawMobile/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: DrawMobile
+
+      - name: Install Expo web dependencies
+        run: npx expo install react-dom react-native-web @expo/metro-runtime
+        working-directory: DrawMobile
+
+      - name: Export Expo web
+        run: npx expo export --platform web --output-dir dist
+        working-directory: DrawMobile
+
+      - name: Deploy to Azure Static Web Apps
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_MOBILE }}
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          action: upload
+          app_location: DrawMobile/dist
+          output_location: ""
