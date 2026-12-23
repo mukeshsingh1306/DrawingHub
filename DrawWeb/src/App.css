@@ -1,0 +1,47 @@
+main {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.panel {
+  max-width: 620px;
+  padding: 48px;
+  border: 1px solid #e5e7eb;
+  border-radius: 20px;
+  background: #ffffff;
+  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.12);
+}
+
+.eyebrow {
+  color: #2563eb;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.status {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 24px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #f1f5f9;
+}
+
+.status.healthy {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.status.degraded,
+.status.unconfigured {
+  color: #9a3412;
+  background: #ffedd5;
+}
+
+.error {
+  color: #b91c1c;
+}

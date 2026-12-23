@@ -1,0 +1,22 @@
+{
+    "version": "2.0",
+    "extensions": {
+        "http": {
+            "cors": {
+                "allowedOrigins": [
+                    "http://localhost:5173",
+                    "http://localhost:8081"
+                ]
+            }
+        }
+    },
+    "logging": {
+        "applicationInsights": {
+            "samplingSettings": {
+                "isEnabled": true,
+                "excludedTypes": "Request"
+            },
+            "enableLiveMetricsFilters": true
+        }
+    }
+}
