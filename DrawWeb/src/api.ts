@@ -17,7 +17,7 @@ export async function getHealth(): Promise<HealthResponse> {
   })) as Promise<HealthResponse>;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchApi(path: string, init?: RequestInit): Promise<Response> {
   const token = sessionStorage.getItem('drawinghub-token')
   const response = await fetch(`${apiUrl}${path}`, {
     ...init,
@@ -42,6 +42,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(`${code}: ${message}`)
   }
 
+  return response
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetchApi(path, init)
   return response.json() as Promise<T>
 }
 
@@ -215,10 +220,10 @@ export function downloadProjectDrawing(drawingId: string, signal?: AbortSignal) 
 }
 
 export async function getDrawingFile(drawingId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-  const { downloadUrl } = await downloadProjectDrawing(drawingId, signal)
-  const response = await fetch(downloadUrl, { signal })
-  if (!response.ok)
-    throw new Error(`Unable to load drawing file (HTTP ${response.status}).`)
+  const response = await fetchApi(`/drawings/${drawingId}/download?content=true`, {
+    signal,
+    headers: { Accept: 'application/octet-stream' },
+  })
   return response.arrayBuffer()
 }
 

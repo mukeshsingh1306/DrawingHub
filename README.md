@@ -27,18 +27,47 @@ This documentation pack is for the existing solution with an **Azure Functions b
 - Keep Swagger/OpenAPI current as endpoints are added. Generate typed clients where practical.
 - Implement the database and API first, then web and mobile against the same API contract.
 
-## Local development drawing files
+## Drawing file storage
+
+On Azure, drawing bytes are stored in a **private Azure Blob container**, not the
+Function App's filesystem. The API uses `DrawingStorageConnectionString` when set,
+otherwise the existing `AzureWebJobsStorage` connection string. No SQL schema change
+is needed. Redeploy both the API and web app after updating this version.
+
+- Set these values under the Function App's **Settings > Environment variables**,
+  not in source control. Local settings are not deployed.
+- The connection must be an account-key storage connection string with permission
+  to create containers and read/write blobs. Identity-only `AzureWebJobsStorage`
+  settings are not supported by this implementation.
+- `DrawingStorageContainer` optionally selects the container; it defaults to
+  `drawings`. The API creates it privately on the first upload. Do not make it public.
+- A separate storage account/connection is recommended for production drawing data.
+  Keep its account key in application settings or a Key Vault reference.
+- Storage firewall/private endpoint rules must permit access from the Function App.
+  Download links are read-only SAS URLs valid for 15 minutes; the user's browser
+  must also be able to reach the storage endpoint. Treat those URLs as temporary
+  credentials and do not log or share them.
+- Web previews stream through the API using the existing authorization header, so
+  Blob Storage CORS configuration is not required.
+
+The existing project token is **not secure production authentication or project
+authorization**. Private Blob Storage does not fix that limitation. Do not store
+sensitive drawings until proper authentication and authorization are implemented.
+
+### Local development
 
 The Functions development host stores uploaded drawing bytes under the current user's
 local application-data directory in `DrawingHub/drawings`. Files are stored on that
-machine only; SQL snapshots do not include them. Previously placeholder-uploaded
-drawings must be uploaded again from their detail page. Download links expire after
-15 minutes or when the Functions process restarts.
+machine only; SQL snapshots and deployments do not include them. Files uploaded
+locally or with the old placeholder implementation must be uploaded again from
+their detail page in Azure. Local download links expire after 15 minutes or when
+the Functions process restarts; Blob download links survive restarts until expiry.
+Set `DrawingStorageConnectionString` locally only when you intentionally want to
+use Blob Storage instead of the local filesystem.
 
 This local storage is disabled outside the development Functions host and on Azure.
-The existing project token is not secure authentication: use only non-sensitive
-test drawings and do not expose the development host to untrusted networks. Production
-storage requires private Blob Storage and proper authentication and authorization.
+Use only non-sensitive test drawings and do not expose the development host to
+untrusted networks.
 PDF previews use the browser's PDF viewer. DWG and DXF previews use the local
 MLightCAD viewer and LibreDWG converter; LibreDWG is GPL-3.0 licensed. CAD files
 are parsed in the browser without uploading them to a third-party service. The

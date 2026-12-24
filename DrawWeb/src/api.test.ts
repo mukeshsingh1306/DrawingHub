@@ -74,25 +74,35 @@ describe('DrawingHub API client', () => {
     )
   })
 
-  it('loads the bytes from the temporary drawing URL', async () => {
+  it('loads preview bytes through the authenticated API without requiring Blob CORS', async () => {
     const bytes = new Uint8Array([37, 80, 68, 70]).buffer
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ downloadUrl: 'http://localhost/file' }) })
-      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes })
+      .mockResolvedValue({ ok: true, arrayBuffer: async () => bytes })
     vi.stubGlobal('fetch', fetchMock)
     vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
     const signal = new AbortController().signal
 
     await expect(getDrawingFile('drawing-id', signal)).resolves.toBe(bytes)
-    expect(fetchMock).toHaveBeenLastCalledWith('http://localhost/file', { signal })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/drawings/drawing-id/download?content=true'),
+      expect.objectContaining({
+        signal,
+        headers: expect.objectContaining({
+          Accept: 'application/octet-stream',
+          Authorization: 'Bearer project-token',
+        }),
+      }),
+    )
   })
 
   it('reports an unavailable file instead of returning a preview', async () => {
     vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ downloadUrl: 'http://localhost/file' }) })
-      .mockResolvedValueOnce({ ok: false, status: 404 }))
+      .mockResolvedValue({ ok: false, status: 404, json: async () => ({
+        code: 'DRAWING_FILE_NOT_FOUND', title: 'Upload the original file again.',
+      }) }))
     vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => null) })
 
-    await expect(getDrawingFile('drawing-id')).rejects.toThrow('HTTP 404')
+    await expect(getDrawingFile('drawing-id')).rejects.toThrow('DRAWING_FILE_NOT_FOUND: Upload the original file again.')
   })
 })

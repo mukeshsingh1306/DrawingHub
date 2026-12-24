@@ -1,0 +1,30 @@
+@baseUrl = http://localhost:7071/api
+@projectId = 20000000-0000-0000-0000-000000000001
+@drawingId = replace-with-existing-drawing-id
+@filePath = /absolute/path/to/drawing.pdf
+
+### Upload an original PDF/DWG/DXF file
+POST {{baseUrl}}/drawings/{{drawingId}}/upload?fileName=drawing.pdf
+Authorization: Bearer project:{{projectId}}
+Content-Type: application/octet-stream
+
+< {{filePath}}
+
+### Get a temporary download URL (Blob SAS in Azure, ticket locally)
+GET {{baseUrl}}/drawings/{{drawingId}}/download
+Authorization: Bearer project:{{projectId}}
+
+### Retrieve preview bytes through the API without Blob Storage CORS
+GET {{baseUrl}}/drawings/{{drawingId}}/download?content=true
+Authorization: Bearer project:{{projectId}}
+Accept: application/octet-stream
+
+### Empty upload is rejected with 400 EMPTY_FILE
+POST {{baseUrl}}/drawings/{{drawingId}}/upload?fileName=empty.pdf
+Authorization: Bearer project:{{projectId}}
+Content-Type: application/octet-stream
+Content-Length: 0
+
+### Missing drawing is rejected with 404
+GET {{baseUrl}}/drawings/00000000-0000-0000-0000-000000000000/download?content=true
+Authorization: Bearer project:{{projectId}}
