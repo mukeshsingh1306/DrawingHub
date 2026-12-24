@@ -27,8 +27,8 @@ export interface ProjectSummary {
   name: string;
   description: string | null;
   status: string;
-  updatedAtUtc: string;
-  city?: string;
+  updatedAtUtc?: string;
+  city?: string | null;
 }
 
 export interface Project {
@@ -217,6 +217,52 @@ export async function login(email: string, password: string): Promise<LoginRespo
   return result;
 }
 
+export interface ProjectRegistration {
+  name: string;
+  projectCode?: string;
+  city?: string;
+  contactPersonName: string;
+  contactEmail: string;
+  contactPhone: string;
+  password: string;
+}
+
+export async function registerProject(payload: ProjectRegistration): Promise<SignedInUser> {
+  const project = await request<{ projectId: string }>('/projects', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: payload.name,
+      projectCode: payload.projectCode,
+      city: payload.city,
+      contactPersonName: payload.contactPersonName,
+      contactEmail: payload.contactEmail,
+      contactPhone: payload.contactPhone,
+    }),
+  });
+  const result = await request<{ userId: string; accessToken: string }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({
+      projectId: project.projectId,
+      name: payload.contactPersonName,
+      email: payload.contactEmail,
+      phoneNumber: payload.contactPhone,
+      password: payload.password,
+    }),
+  });
+  const user: SignedInUser = {
+    userId: result.userId,
+    displayName: payload.contactPersonName,
+    email: payload.contactEmail,
+    isActive: true,
+  };
+  inMemoryAccessToken = result.accessToken;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, result.accessToken),
+    setSecure(USER_KEY, JSON.stringify(user)),
+  ]);
+  return user;
+}
+
 export async function logout() {
   try {
     await request<{ loggedOut: boolean }>('/v1/auth/logout', { method: 'POST' });
@@ -244,9 +290,8 @@ export function getProjectDashboard() {
   }>('/dashboard');
 }
 
-export function getProjectDrawings(query = '') {
-  const params = query ? `?q=${encodeURIComponent(query)}&pageSize=100` : '?pageSize=100';
-  return request<{ items: Drawing[] }>(`/drawings${params}`);
+export function getProjectDrawings() {
+  return request<{ items: Drawing[] }>('/drawings?pageSize=100');
 }
 
 export function getProjectDrawing(drawingId: string) {

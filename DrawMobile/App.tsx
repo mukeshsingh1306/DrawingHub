@@ -12,6 +12,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
@@ -25,6 +26,7 @@ import {
   getStoredSession,
   login,
   logout,
+  registerProject,
   setStoredProject,
   updateProjectDrawing,
   uploadProjectDrawing,
@@ -34,11 +36,22 @@ import {
   type SignedInUser,
 } from './api';
 import * as DocumentPicker from 'expo-document-picker';
+import {
+  activeFilterCount,
+  dateFieldLabels,
+  emptyFilters,
+  facetLabels,
+  facetOptions,
+  filterDrawings,
+  type DateField,
+  type DrawingFilters,
+  type FacetKey,
+} from './drawingSearch';
 
 type Screen =
   | 'welcome'
   | 'sign-in'
-  | 'projects'
+  | 'register'
   | 'home'
   | 'drawings'
   | 'drawing-detail'
@@ -91,9 +104,11 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
 }
 
 export default function App() {
+  const { width: windowWidth } = useWindowDimensions();
+  const cardWidth = windowWidth - 42;
   const [screen, setScreen] = useState<Screen>('welcome');
   const [user, setUser] = useState<SignedInUser | null>(null);
-  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [project, setProject] = useState<ProjectSummary | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
@@ -103,8 +118,10 @@ export default function App() {
   const [editLevel, setEditLevel] = useState('');
   const [editTower, setEditTower] = useState('');
   const [editRevision, setEditRevision] = useState('');
-  const [query, setQuery] = useState('');
-  const [discipline, setDiscipline] = useState('All');
+  const [filters, setFilters] = useState<DrawingFilters>(emptyFilters);
+  const [showFilters, setShowFilters] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [detailOrigin, setDetailOrigin] = useState<Screen>('drawings');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -115,16 +132,11 @@ export default function App() {
       setUser(session.user);
       setLoading(true);
       try {
-        const project = await getCurrentProject();
-        setProjects([project]);
-        const saved = project.projectId;
-        if (saved) {
-          setProjectId(saved);
-          await setStoredProject(saved);
-          setScreen('home');
-        } else {
-          setScreen('projects');
-        }
+        const current = await getCurrentProject();
+        setProject(current);
+        setProjectId(current.projectId);
+        await setStoredProject(current.projectId);
+        setScreen('home');
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : 'Unable to reach DrawApi');
         setScreen('sign-in');
@@ -134,16 +146,12 @@ export default function App() {
     });
   }, []);
 
-  const currentProject = useMemo(
-    () => projects.find((project) => project.projectId === projectId) ?? null,
-    [projects, projectId],
-  );
-
-  const loadDashboard = async (id: string) => {
+  const loadDashboard = async () => {
     setLoading(true);
     setError('');
     try {
-      const result = await getProjectDashboard();
+      const [result, register] = await Promise.all([getProjectDashboard(), getProjectDrawings()]);
+      setDrawings(register.items);
       setDashboard({
         projectId: result.projectId,
         totalDrawings: result.totalDrawings,
@@ -157,29 +165,16 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (projectId && screen === 'home') {
-      void loadDashboard(projectId);
+    if (projectId && (screen === 'home' || screen === 'activity')) {
+      void loadDashboard();
     }
   }, [projectId, screen]);
 
-  const loadProjects = async () => {
+  const loadDrawings = async () => {
     setLoading(true);
     setError('');
     try {
-      const project = await getCurrentProject();
-      setProjects([project]);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Network unavailable');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadDrawings = async (id: string, search = query) => {
-    setLoading(true);
-    setError('');
-    try {
-      setDrawings((await getProjectDrawings(search)).items);
+      setDrawings((await getProjectDrawings()).items);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
@@ -188,19 +183,19 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!projectId || screen !== 'drawings') return;
-    const timer = setTimeout(() => void loadDrawings(projectId, query), 300);
-    return () => clearTimeout(timer);
-  }, [query, projectId, screen]);
+    if (projectId && screen === 'drawings') void loadDrawings();
+  }, [projectId, screen]);
 
-  const selectProject = async (project: ProjectSummary) => {
-    setProjectId(project.projectId);
-    await setStoredProject(project.projectId);
+  const enterWorkspace = async (current: ProjectSummary) => {
+    setProject(current);
+    setProjectId(current.projectId);
+    await setStoredProject(current.projectId);
     setScreen('home');
   };
 
-  const openDrawing = async (drawing: Drawing) => {
+  const openDrawing = async (drawing: Drawing, from: Screen = 'drawings') => {
     if (!projectId) return;
+    setDetailOrigin(from);
     setSelectedDrawing(drawing);
     setScreen('drawing-detail');
     setLoading(true);
@@ -306,9 +301,8 @@ export default function App() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    if (screen === 'home' && projectId) await loadDashboard(projectId);
-    if (screen === 'drawings' && projectId) await loadDrawings(projectId);
-    if (screen === 'projects') await loadProjects();
+    if (projectId && (screen === 'home' || screen === 'activity')) await loadDashboard();
+    if (projectId && screen === 'drawings') await loadDrawings();
     setRefreshing(false);
   };
 
@@ -319,74 +313,103 @@ export default function App() {
       await clearSession();
     }
     setUser(null);
-    setProjects([]);
+    setProject(null);
     setProjectId(null);
+    setFilters(emptyFilters);
+    setShowFilters(false);
     setDashboard(null);
     setDrawings([]);
     setSelectedDrawing(null);
     setScreen('welcome');
   };
 
-  const filteredDrawings = useMemo(() => drawings.filter((drawing) => {
-    return discipline === 'All' || drawing.discipline === discipline;
-  }), [drawings, discipline]);
+  const filteredDrawings = useMemo(() => filterDrawings(drawings, filters), [drawings, filters]);
+  const recentDrawings = useMemo(() => drawings.slice(0, 4), [drawings]);
+  const latestUpdates = useMemo(
+    () => [...drawings].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')),
+    [drawings],
+  );
 
   if (screen === 'welcome') {
     return (
       <SafeAreaView style={styles.safe}>
         <StatusBar style="dark" />
-        <View style={styles.welcome}>
+        <ScrollView contentContainerStyle={styles.welcome}>
           <View style={styles.welcomeTop}>
             <Brand />
-            <View style={styles.healthDotRow}>
-              <View style={styles.healthDot} />
-              <Text style={styles.healthText}>Secure workspace</Text>
-            </View>
-          </View>
-          <View style={styles.welcomeIllustration}>
-            <View style={styles.sheetFrame}>
-              <View style={styles.sheetGrid}>
-                <View style={styles.planLineA} />
-                <View style={styles.planLineB} />
-                <View style={styles.planRoom} />
-              </View>
-              <View style={styles.sheetTitle}>
-                <View>
-                  <Text style={styles.sheetTitleTop}>DRAWING REGISTER</Text>
-                  <Text style={styles.sheetTitleCode}>DH001-A-01-01</Text>
-                </View>
-                <Text style={styles.sheetRevision}>GFC · R0</Text>
-              </View>
-            </View>
-          </View>
-          <View style={styles.welcomeCopy}>
-            <Text style={styles.eyebrow}>CONSTRUCTION DRAWINGS</Text>
-            <Text style={styles.welcomeTitle}>Build with confidence using DrawingHub.</Text>
-            <Text style={styles.welcomeDescription}>
-              Find the right construction drawing, verify its current revision, and keep project records aligned.
-            </Text>
-          </View>
-          <View style={styles.welcomeActions}>
-            <Pressable style={styles.primaryButton} onPress={() => setScreen('sign-in')}>
-              <Text style={styles.primaryButtonText}>Sign in</Text>
+            <Pressable
+              style={styles.menuButton}
+              onPress={() => setMenuOpen((open) => !open)}
+              accessibilityRole="button"
+              accessibilityLabel="Toggle navigation"
+              accessibilityState={{ expanded: menuOpen }}
+            >
+              <Text style={styles.menuButtonText}>{menuOpen ? '×' : '☰'}</Text>
             </Pressable>
+            {menuOpen && (
+              <View style={styles.menuPanel}>
+                <Pressable style={styles.menuItem} onPress={() => { setMenuOpen(false); setScreen('sign-in'); }}>
+                  <Text style={styles.menuItemText}>Sign in</Text>
+                </Pressable>
+                <Pressable style={[styles.menuItem, styles.menuItemPrimary]} onPress={() => { setMenuOpen(false); setScreen('register'); }}>
+                  <Text style={[styles.menuItemText, styles.menuItemPrimaryText]}>Register project →</Text>
+                </Pressable>
+              </View>
+            )}
           </View>
-        </View>
+          <View style={[styles.heroCard, { minHeight: 300 }]}>
+            <Image source={require('./assets/construction-half.png')} style={styles.siteBackdrop} resizeMode="cover" accessibilityLabel="Construction site with crane and scaffolding" />
+            <View style={styles.welcomeCopy}>
+              <View style={styles.livePill}>
+                <View style={styles.healthDot} />
+                <Text style={styles.livePillText}>Drawing register live</Text>
+                <Text style={styles.betaTag}>Beta</Text>
+              </View>
+              <Text style={styles.welcomeTitle}>Build with confidence.</Text>
+              <Text style={styles.welcomeTitleAccent}>using DrawingHub.</Text>
+              <View style={styles.titleUnderline} />
+              <Text style={styles.welcomeDescription}>
+                Find construction drawings and keep their current project metadata together in one clear register.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.sampleCard}>
+            <View style={styles.sampleHeader}>
+              <Text style={styles.sampleHeaderTitle}>Sample drawing</Text>
+              <Text style={styles.sampleHeaderFile}>Sample.dwg</Text>
+            </View>
+            <Image source={require('./assets/sample-drawing.png')} style={[styles.sampleImage, { height: Math.round(cardWidth * 340 / 716) }]} resizeMode="cover" accessibilityLabel="Sample.dwg mall floor plan" />
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
   if (screen === 'sign-in') {
-    return <SignInScreen onBack={() => setScreen('welcome')} onSuccess={async (sessionUser) => {
+    return <SignInScreen onBack={() => setScreen('welcome')} onRegister={() => setScreen('register')} onSuccess={async (sessionUser) => {
       setUser(sessionUser);
       setLoading(true);
       setError('');
       try {
-        const project = await getCurrentProject();
-        setProjects([project]);
-        await selectProject(project);
+        await enterWorkspace(await getCurrentProject());
       } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Unable to load projects');
+        setError(reason instanceof Error ? reason.message : 'Unable to load project');
+      } finally {
+        setLoading(false);
+      }
+    }} />;
+  }
+
+  if (screen === 'register') {
+    return <RegisterScreen onBack={() => setScreen('welcome')} onSignIn={() => setScreen('sign-in')} onSuccess={async (sessionUser) => {
+      setUser(sessionUser);
+      setLoading(true);
+      setError('');
+      try {
+        await enterWorkspace(await getCurrentProject());
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'Unable to load project');
+        setScreen('sign-in');
       } finally {
         setLoading(false);
       }
@@ -406,62 +429,33 @@ export default function App() {
       <StatusBar style="dark" />
       <View style={styles.appHeader}>
         {screen === 'drawing-detail' ? (
-          <Pressable style={styles.backButton} onPress={() => setScreen('drawings')}>
+          <Pressable style={styles.backButton} onPress={() => setScreen(detailOrigin)}>
             <Text style={styles.backButtonText}>‹</Text>
           </Pressable>
         ) : (
           <Brand compact />
         )}
         {screen !== 'drawing-detail' && (
-          <Pressable style={styles.projectPicker} onPress={() => { setScreen('projects'); void loadProjects(); }}>
+          <View style={styles.projectPicker}>
             <View style={styles.projectIcon}><Text style={styles.projectIconText}>P</Text></View>
             <View style={styles.projectPickerCopy}>
               <Text style={styles.projectPickerLabel}>PROJECT</Text>
-              <Text style={styles.projectPickerName} numberOfLines={1}>{currentProject?.name ?? 'Select project'}</Text>
+              <Text style={styles.projectPickerName} numberOfLines={1}>{project?.name ?? 'Project'}</Text>
             </View>
-            <Text style={styles.projectChevron}>⌄</Text>
-          </Pressable>
+          </View>
         )}
       </View>
 
       {error && screen !== 'profile' ? (
         <View style={styles.networkWrap}>
           <ErrorState message={error} onRetry={() => {
-            if (screen === 'home' && projectId) void loadDashboard(projectId);
-            if (screen === 'drawings' && projectId) void loadDrawings(projectId);
-            if (screen === 'projects') void loadProjects();
+            if (!projectId) return;
+            if (screen === 'home' || screen === 'activity') void loadDashboard();
+            if (screen === 'drawings') void loadDrawings();
           }} />
         </View>
       ) : (
         <View style={styles.appBody}>
-          {screen === 'projects' && (
-            <ScrollView
-              contentContainerStyle={styles.scrollContent}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blue} />}
-            >
-              <View style={styles.pageHeading}>
-                <Text style={styles.eyebrow}>WORKSPACE</Text>
-                <Text style={styles.pageTitle}>Your projects</Text>
-                <Text style={styles.pageSubtitle}>{projects.length} accessible {projects.length === 1 ? 'project' : 'projects'}</Text>
-              </View>
-              {projects.map((project) => (
-                <Pressable
-                  key={project.projectId}
-                  style={[styles.projectCard, project.projectId === projectId && styles.projectCardSelected]}
-                  onPress={() => void selectProject(project)}
-                >
-                  <View style={styles.projectCardIcon}><Text style={styles.projectCardIconText}>{project.projectCode.slice(-2)}</Text></View>
-                  <View style={styles.projectCardCopy}>
-                    <Text style={styles.projectCardCode}>{project.projectCode}</Text>
-                    <Text style={styles.projectCardName}>{project.name}</Text>
-                    <Text style={styles.projectCardDescription} numberOfLines={2}>{project.description ?? 'Construction project workspace'}</Text>
-                  </View>
-                  <Text style={styles.rowArrow}>›</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          )}
-
           {screen === 'home' && (
             <ScrollView
               contentContainerStyle={styles.scrollContent}
@@ -479,17 +473,25 @@ export default function App() {
                     <MetricCard label="Drawings" value={dashboard.totalDrawings} detail="Registered" />
                   </View>
                   <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>Drawing register</Text>
-                    <Pressable onPress={() => setScreen('drawings')}><Text style={styles.linkText}>View all</Text></Pressable>
+                    <Text style={styles.sectionTitle}>Recent drawings</Text>
+                    <Pressable onPress={() => setScreen('drawings')}><Text style={styles.linkText}>View register</Text></Pressable>
                   </View>
-                  <View style={styles.actionCard}>
-                    <View style={styles.actionIcon}><Text style={styles.actionIconText}>D</Text></View>
-                    <View style={styles.actionCopy}>
-                      <Text style={styles.actionTitle}>Search project drawings</Text>
-                      <Text style={styles.actionDetail}>Find by number, title or discipline</Text>
-                    </View>
-                    <Pressable style={styles.actionButton} onPress={() => setScreen('drawings')}><Text style={styles.actionButtonText}>Open</Text></Pressable>
-                  </View>
+                  {recentDrawings.length === 0 ? (
+                    <Text style={styles.emptyCopy}>No drawings have been registered yet.</Text>
+                  ) : recentDrawings.map((drawing) => (
+                    <Pressable key={drawing.drawingId} style={styles.actionCard} onPress={() => void openDrawing(drawing, 'home')}>
+                      <View style={styles.actionIcon}><Text style={styles.actionIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
+                      <View style={styles.actionCopy}>
+                        <Text style={styles.actionTitle}>{drawing.drawingNumber}</Text>
+                        <Text style={styles.actionDetail} numberOfLines={1}>{drawing.title}</Text>
+                      </View>
+                      <Text style={styles.actionDetail}>{drawing.revision ? `Rev ${drawing.revision}` : 'Record'}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable style={styles.searchLauncher} onPress={() => setScreen('drawings')}>
+                    <Text style={styles.searchIcon}>⌕</Text>
+                    <Text style={styles.searchLauncherText}>Search drawings</Text>
+                  </Pressable>
                 </>
               )}
             </ScrollView>
@@ -504,23 +506,76 @@ export default function App() {
               <View style={styles.searchBox}>
                 <Text style={styles.searchIcon}>⌕</Text>
                 <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search number or title"
+                  value={filters.query}
+                  onChangeText={(query) => setFilters({ ...filters, query })}
+                  placeholder="Search number, title, file or revision"
                   placeholderTextColor="#98a2b3"
                   style={styles.searchInput}
                   autoCapitalize="none"
                   returnKeyType="search"
                 />
-                {query.length > 0 && (
-                  <Pressable style={styles.clearSearch} onPress={() => setQuery('')}><Text style={styles.clearSearchText}>×</Text></Pressable>
+                {filters.query.length > 0 && (
+                  <Pressable style={styles.clearSearch} onPress={() => setFilters({ ...filters, query: '' })}><Text style={styles.clearSearchText}>×</Text></Pressable>
                 )}
               </View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                {['All', 'A', 'S', 'M', 'E'].map((value) => (
-                  <FilterChip key={value} label={value === 'All' ? 'All disciplines' : value} active={discipline === value} onPress={() => setDiscipline(value)} />
-                ))}
-              </ScrollView>
+              <View style={styles.filterToggleRow}>
+                <Pressable style={styles.filterToggle} onPress={() => setShowFilters((open) => !open)}>
+                  <Text style={styles.filterToggleText}>
+                    {showFilters ? 'Hide filters' : 'Advanced search'}{activeFilterCount(filters) ? ` · ${activeFilterCount(filters)}` : ''}
+                  </Text>
+                </Pressable>
+                {(activeFilterCount(filters) > 0 || filters.query) && (
+                  <Pressable onPress={() => setFilters(emptyFilters)}><Text style={styles.linkText}>Clear all</Text></Pressable>
+                )}
+                <Text style={styles.resultCount}>{filteredDrawings.length} of {drawings.length}</Text>
+              </View>
+              {showFilters && (
+                <ScrollView style={styles.filterPanel} nestedScrollEnabled>
+                  {(Object.keys(facetLabels) as FacetKey[]).map((key) => {
+                    const options = facetOptions(drawings, key);
+                    if (options.length === 0) return null;
+                    return (
+                      <View key={key} style={styles.filterGroup}>
+                        <Text style={styles.filterGroupLabel}>{facetLabels[key]}</Text>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRowInline}>
+                          <FilterChip label="Any" active={!filters[key]} onPress={() => setFilters({ ...filters, [key]: '' })} />
+                          {options.map((value) => (
+                            <FilterChip key={value} label={value} active={filters[key] === value} onPress={() => setFilters({ ...filters, [key]: value })} />
+                          ))}
+                        </ScrollView>
+                      </View>
+                    );
+                  })}
+                  <View style={styles.filterGroup}>
+                    <Text style={styles.filterGroupLabel}>Date range</Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRowInline}>
+                      {(Object.keys(dateFieldLabels) as DateField[]).map((value) => (
+                        <FilterChip key={value} label={dateFieldLabels[value]} active={filters.dateField === value} onPress={() => setFilters({ ...filters, dateField: value })} />
+                      ))}
+                    </ScrollView>
+                    <View style={styles.dateRow}>
+                      <TextInput
+                        value={filters.from}
+                        onChangeText={(from) => setFilters({ ...filters, from })}
+                        placeholder="From YYYY-MM-DD"
+                        placeholderTextColor="#98a2b3"
+                        style={styles.dateInput}
+                        autoCapitalize="none"
+                        maxLength={10}
+                      />
+                      <TextInput
+                        value={filters.to}
+                        onChangeText={(to) => setFilters({ ...filters, to })}
+                        placeholder="To YYYY-MM-DD"
+                        placeholderTextColor="#98a2b3"
+                        style={styles.dateInput}
+                        autoCapitalize="none"
+                        maxLength={10}
+                      />
+                    </View>
+                  </View>
+                </ScrollView>
+              )}
               <ScrollView
                 contentContainerStyle={styles.drawingList}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blue} />}
@@ -530,18 +585,18 @@ export default function App() {
                 ) : filteredDrawings.length === 0 ? (
                   <View style={styles.emptyState}>
                     <Text style={styles.emptyTitle}>No drawings found</Text>
-                    <Text style={styles.emptyCopy}>Change the search or clear the filters.</Text>
+                    <Text style={styles.emptyCopy}>{drawings.length === 0 ? 'No drawings have been registered yet.' : 'Change the search or clear the filters.'}</Text>
                   </View>
                 ) : filteredDrawings.map((drawing) => (
                   <Pressable key={drawing.drawingId} style={styles.drawingCard} onPress={() => void openDrawing(drawing)}>
-                    <View style={styles.drawingIcon}><Text style={styles.drawingIconText}>{drawing.discipline ?? 'D'}</Text></View>
+                    <View style={styles.drawingIcon}><Text style={styles.drawingIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
                     <View style={styles.drawingCopy}>
                       <Text style={styles.drawingNumber}>{drawing.drawingNumber}</Text>
                       <Text style={styles.drawingTitle} numberOfLines={2}>{drawing.title}</Text>
                       <Text style={styles.drawingMeta}>
-                        {[drawing.discipline ? `${drawing.discipline} discipline` : null, drawing.building, drawing.block].filter(Boolean).join(' · ') || 'Project drawing'}
+                        {[drawing.tower, drawing.level, drawing.floorLevel].filter(Boolean).join(' · ') || 'Project drawing'}
                       </Text>
-                      {drawing.revision ? <Text style={styles.drawingMeta}>Revision {drawing.revision}</Text> : null}
+                      {drawing.fileName ? <Text style={styles.drawingMeta} numberOfLines={1}>{drawing.fileName}</Text> : null}
                     </View>
                     <View style={styles.revisionBox}>
                       <Text style={styles.revisionLabel}>REV</Text>
@@ -617,44 +672,53 @@ export default function App() {
           {screen === 'activity' && (
             <ScrollView
               contentContainerStyle={styles.scrollContent}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => {
-                if (projectId) {
-                  setRefreshing(true);
-                  await loadDashboard(projectId);
-                  setRefreshing(false);
-                }
-              }} tintColor={colors.blue} />}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blue} />}
             >
               <View style={styles.pageHeading}>
-                <Text style={styles.eyebrow}>PROJECT ACTIVITY</Text>
-                <Text style={styles.pageTitle}>Activity</Text>
+                <Text style={styles.eyebrow}>{project?.name?.toUpperCase() ?? 'PROJECT'}</Text>
+                <Text style={styles.pageTitle}>Project activity</Text>
+                <Text style={styles.pageSubtitle}>Latest update for each drawing, newest first. Open a drawing to see its current file and metadata.</Text>
               </View>
-              {dashboard ? (
-                <View style={styles.emptyState}>
-                  <Text style={styles.emptyTitle}>Activity history is not tracked</Text>
-                  <Text style={styles.emptyCopy}>The drawing register stores the current drawing record only.</Text>
-                </View>
-              ) : (
+              {loading && !dashboard ? (
                 <LoadingState label="Loading activity…" />
-              )}
+              ) : latestUpdates.length === 0 ? (
+                <View style={styles.emptyState}>
+                  <Text style={styles.emptyTitle}>No drawing updates yet</Text>
+                  <Text style={styles.emptyCopy}>Drawing updates appear here once drawings are registered.</Text>
+                </View>
+              ) : latestUpdates.map((drawing) => (
+                <Pressable key={drawing.drawingId} style={styles.activityCard} onPress={() => void openDrawing(drawing, 'activity')}>
+                  <View style={styles.activityIcon}><Text style={styles.actionIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
+                  <View style={styles.activityCopy}>
+                    <Text style={styles.activityTitle}>{drawing.drawingNumber} · {drawing.title}</Text>
+                    <Text style={styles.activityDetail} numberOfLines={1}>{[drawing.revision && `Rev ${drawing.revision}`, drawing.fileName].filter(Boolean).join(' · ')}</Text>
+                    <Text style={styles.activityDetail}>{drawing.updatedAt ? `Updated ${drawing.updatedAt.slice(0, 16).replace('T', ' ')} UTC` : 'Update time not recorded'}</Text>
+                  </View>
+                  <Text style={styles.rowArrow}>›</Text>
+                </Pressable>
+              ))}
             </ScrollView>
           )}
 
           {screen === 'profile' && (
             <ScrollView contentContainerStyle={styles.scrollContent}>
               <View style={styles.pageHeading}>
-                <Text style={styles.eyebrow}>ACCOUNT</Text>
-                <Text style={styles.pageTitle}>Profile</Text>
-              </View>
-              <View style={styles.profileCard}>
-                <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{getInitials(user?.displayName)}</Text></View>
-                <Text style={styles.profileName}>{user?.displayName ?? 'DrawingHub User'}</Text>
-                <Text style={styles.profileEmail}>{user?.email ?? ''}</Text>
+                <Text style={styles.eyebrow}>{project?.name?.toUpperCase() ?? 'ACCOUNT'}</Text>
+                <Text style={styles.pageTitle}>Project settings</Text>
+                <Text style={styles.pageSubtitle}>These details are read-only. Contact your project administrator to correct them.</Text>
               </View>
               <View style={styles.detailCard}>
                 <Text style={styles.detailCardTitle}>Current project</Text>
-                <MetadataRow label="Name" value={currentProject?.name} />
-                <MetadataRow label="Code" value={currentProject?.projectCode} />
+                <MetadataRow label="Name" value={project?.name} />
+                <MetadataRow label="Code" value={project?.projectCode} />
+                <MetadataRow label="City" value={project?.city || 'Not provided'} />
+                <MetadataRow label="Description" value={project?.description || 'Not provided'} />
+                <MetadataRow label="Status" value={project?.status} />
+              </View>
+              <View style={styles.detailCard}>
+                <Text style={styles.detailCardTitle}>Signed-in account</Text>
+                <MetadataRow label="Name" value={user?.displayName} />
+                <MetadataRow label="Email" value={user?.email} />
               </View>
               <Pressable style={styles.signOutButton} onPress={() => void signOut()}>
                 <Text style={styles.signOutText}>Sign out</Text>
@@ -664,29 +728,16 @@ export default function App() {
         </View>
       )}
 
-      {screen !== 'drawing-detail' && screen !== 'projects' && (
+      {screen !== 'drawing-detail' && (
         <View style={styles.bottomTabs}>
-          <TabButton label="Home" glyph="⌂" active={screen === 'home'} onPress={() => {
-            setScreen('home');
-            if (projectId) void loadDashboard(projectId);
-          }} />
-          <TabButton label="Drawings" glyph="▦" active={screen === 'drawings'} onPress={() => {
-            setScreen('drawings');
-            if (projectId) void loadDrawings(projectId);
-          }} />
-          <TabButton label="Activity" glyph="◷" active={screen === 'activity'} onPress={() => {
-            setScreen('activity');
-            if (projectId) void loadDashboard(projectId);
-          }} />
-          <TabButton label="Profile" glyph="●" active={screen === 'profile'} onPress={() => setScreen('profile')} />
+          <TabButton label="Home" glyph="⌂" active={screen === 'home'} onPress={() => setScreen('home')} />
+          <TabButton label="Drawings" glyph="▦" active={screen === 'drawings'} onPress={() => setScreen('drawings')} />
+          <TabButton label="Activity" glyph="◷" active={screen === 'activity'} onPress={() => setScreen('activity')} />
+          <TabButton label="Settings" glyph="●" active={screen === 'profile'} onPress={() => setScreen('profile')} />
         </View>
       )}
     </SafeAreaView>
   );
-}
-
-function getInitials(name?: string) {
-  return (name ?? 'DH').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('');
 }
 
 function MetricCard({ label, value, detail, accent = false }: { label: string; value: number; detail: string; accent?: boolean }) {
@@ -725,7 +776,7 @@ function TabButton({ label, glyph, active, onPress }: { label: string; glyph: st
   );
 }
 
-function SignInScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: (user: SignedInUser) => void }) {
+function SignInScreen({ onBack, onRegister, onSuccess }: { onBack: () => void; onRegister: () => void; onSuccess: (user: SignedInUser) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -790,7 +841,89 @@ function SignInScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: (u
         <Pressable style={[styles.primaryButton, submitting && styles.buttonDisabled]} onPress={() => void submit()} disabled={submitting}>
           {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Sign in</Text>}
         </Pressable>
-        <Text style={styles.signInPolicy}>Project access is checked securely against the DrawingHub API.</Text>
+        <Pressable onPress={onRegister}>
+          <Text style={styles.signInPolicy}>New to DrawingHub? <Text style={styles.linkText}>Register a project</Text></Text>
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; onSignIn: () => void; onSuccess: (user: SignedInUser) => void }) {
+  const [form, setForm] = useState({
+    name: '', projectCode: '', city: '', contactPersonName: '', contactEmail: '', contactPhone: '', password: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const fields: Array<{ key: keyof typeof form; label: string; placeholder: string; required?: boolean; secure?: boolean; keyboard?: 'email-address' | 'phone-pad' }> = [
+    { key: 'name', label: 'Project name *', placeholder: 'e.g. DrawingHub Tower', required: true },
+    { key: 'projectCode', label: 'Project code', placeholder: 'DH-001' },
+    { key: 'city', label: 'City', placeholder: 'Pune' },
+    { key: 'contactPersonName', label: 'Contact person *', placeholder: 'Full name', required: true },
+    { key: 'contactEmail', label: 'Work email *', placeholder: 'name@company.com', required: true, keyboard: 'email-address' },
+    { key: 'contactPhone', label: 'Mobile number *', placeholder: '+91 98765 43210', required: true, keyboard: 'phone-pad' },
+    { key: 'password', label: 'Password *', placeholder: 'Create a secure password', required: true, secure: true },
+  ];
+
+  const submit = async () => {
+    if (fields.some((field) => field.required && !form[field.key].trim())) {
+      setError('Complete all required fields.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      onSuccess(await registerProject({
+        ...form,
+        name: form.name.trim(),
+        projectCode: form.projectCode.trim() || undefined,
+        city: form.city.trim() || undefined,
+        contactPersonName: form.contactPersonName.trim(),
+        contactEmail: form.contactEmail.trim(),
+        contactPhone: form.contactPhone.trim(),
+      }));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to register the project.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar style="dark" />
+      <ScrollView contentContainerStyle={styles.signInContainer} keyboardShouldPersistTaps="handled">
+        <View style={styles.signInHeader}>
+          <Pressable style={styles.signInBack} onPress={onBack}><Text style={styles.signInBackText}>‹</Text></Pressable>
+          <Brand compact />
+        </View>
+        <View style={styles.signInCopy}>
+          <Text style={styles.eyebrow}>PROJECT ONBOARDING</Text>
+          <Text style={styles.signInTitle}>Create your project workspace</Text>
+          <Text style={styles.signInSubtitle}>Set up the project and its administrator.</Text>
+        </View>
+        {error ? <View style={styles.inlineError}><Text style={styles.inlineErrorText}>{error}</Text></View> : null}
+        {fields.map((field) => (
+          <View key={field.key} style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>{field.label}</Text>
+            <TextInput
+              value={form[field.key]}
+              onChangeText={(value) => setForm((current) => ({ ...current, [field.key]: value }))}
+              placeholder={field.placeholder}
+              placeholderTextColor="#98a2b3"
+              style={styles.textField}
+              keyboardType={field.keyboard}
+              autoCapitalize={field.keyboard === 'email-address' || field.secure ? 'none' : 'words'}
+              secureTextEntry={field.secure}
+            />
+          </View>
+        ))}
+        <Pressable style={[styles.primaryButton, submitting && styles.buttonDisabled]} onPress={() => void submit()} disabled={submitting}>
+          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Create project workspace</Text>}
+        </Pressable>
+        <Pressable onPress={onSignIn}>
+          <Text style={styles.signInPolicy}>Already registered? <Text style={styles.linkText}>Sign in</Text></Text>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -800,7 +933,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.canvas },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandLogo: { width: 210, height: 56 },
-  brandLogoCompact: { width: 176, height: 47 },
+  brandLogoCompact: { width: 150, height: 40 },
   brandMark: {
     width: 44,
     height: 44,
@@ -824,52 +957,32 @@ const styles = StyleSheet.create({
   brandTextCompact: { fontSize: 18, lineHeight: 20 },
   brandAccent: { color: colors.blue },
   brandPowered: { marginTop: 3, color: '#8993a7', fontSize: 8, fontWeight: '700', letterSpacing: 0.2 },
-  welcome: { flex: 1, paddingHorizontal: 20, paddingBottom: 24, backgroundColor: '#f7fbff' },
-  welcomeTop: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  healthDotRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  welcome: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: 24, backgroundColor: '#f7fbff' },
+  welcomeTop: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 10 },
+  menuButton: { width: 42, height: 42, borderRadius: 9, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  menuButtonText: { color: colors.navy, fontSize: 22, lineHeight: 26 },
+  menuPanel: { position: 'absolute', right: 0, top: 66, width: 220, padding: 8, gap: 6, borderRadius: 12, borderWidth: 1, borderColor: '#dde4ef', backgroundColor: '#fff', shadowColor: '#17285f', shadowOpacity: 0.16, shadowRadius: 20, elevation: 8 },
+  menuItem: { height: 44, borderRadius: 8, borderWidth: 1, borderColor: '#dde4ef', alignItems: 'center', justifyContent: 'center' },
+  menuItemText: { color: colors.navy, fontSize: 14, fontWeight: '800' },
+  menuItemPrimary: { borderColor: colors.blue, backgroundColor: colors.blue },
+  menuItemPrimaryText: { color: '#fff' },
   healthDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#20a77a' },
-  healthText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-  welcomeIllustration: { height: 260, justifyContent: 'center', alignItems: 'center' },
-  sheetFrame: {
-    width: '92%',
-    height: 230,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#dde4ef',
-    backgroundColor: '#fff',
-    padding: 14,
-    shadowColor: '#233252',
-    shadowOpacity: 0.12,
-    shadowRadius: 18,
-    elevation: 5,
-  },
-  sheetGrid: {
-    height: 170,
-    borderWidth: 1,
-    borderColor: '#b8c5df',
-    backgroundColor: '#f7f9fd',
-    position: 'relative',
-  },
-  planLineA: { position: 'absolute', left: 18, right: 18, top: 44, height: 4, backgroundColor: '#3559c7' },
-  planLineB: { position: 'absolute', left: 18, width: 4, top: 44, bottom: 18, backgroundColor: '#3559c7' },
-  planRoom: {
-    position: 'absolute',
-    right: 28,
-    bottom: 24,
-    width: 92,
-    height: 72,
-    borderWidth: 4,
-    borderColor: '#3559c7',
-  },
-  sheetTitle: { height: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sheetTitleTop: { color: '#7b879e', fontSize: 8, fontWeight: '800', letterSpacing: 1 },
-  sheetTitleCode: { marginTop: 3, color: colors.ink, fontSize: 11, fontWeight: '800' },
-  sheetRevision: { color: colors.green, fontSize: 10, fontWeight: '900' },
-  welcomeCopy: { marginTop: 4 },
+  heroCard: { marginTop: 6, borderRadius: 16, borderWidth: 1, borderColor: '#dde4ef', backgroundColor: '#dde7f8', overflow: 'hidden' },
+  welcomeCopy: { flex: 1, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 24 },
+  livePill: { alignSelf: 'center', height: 30, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 15, borderWidth: 1, borderColor: '#dde4ef', backgroundColor: '#fff' },
+  livePillText: { color: '#566079', fontSize: 11, fontWeight: '800' },
+  betaTag: { overflow: 'hidden', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, backgroundColor: '#edf2ff', color: '#3559c7', fontSize: 10, fontWeight: '800' },
+  welcomeTitleAccent: { color: colors.blue, fontSize: 30, lineHeight: 34, letterSpacing: -1.2, fontWeight: '800', textAlign: 'center' },
+  titleUnderline: { alignSelf: 'center', width: 190, height: 4, marginTop: 8, borderRadius: 2, backgroundColor: '#e8a43c' },
+  siteBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' },
+  sampleCard: { marginTop: 16, borderRadius: 14, borderWidth: 1, borderColor: '#dde4ef', backgroundColor: '#fff', overflow: 'hidden' },
+  sampleHeader: { height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14 },
+  sampleHeaderTitle: { color: colors.navy, fontSize: 14, fontWeight: '800' },
+  sampleHeaderFile: { color: colors.navy, fontSize: 11, fontWeight: '800' },
+  sampleImage: { width: '100%', backgroundColor: '#000' },
   eyebrow: { color: colors.blue, fontSize: 10, fontWeight: '900', letterSpacing: 1.4 },
-  welcomeTitle: { marginTop: 10, color: colors.navy, fontSize: 38, lineHeight: 42, letterSpacing: -1.8, fontWeight: '800' },
-  welcomeDescription: { marginTop: 12, color: '#69758a', fontSize: 15, lineHeight: 23 },
-  welcomeActions: { marginTop: 'auto', paddingTop: 18 },
+  welcomeTitle: { marginTop: 14, color: '#141b34', fontSize: 30, lineHeight: 34, letterSpacing: -1.2, fontWeight: '800', textAlign: 'center' },
+  welcomeDescription: { marginTop: 14, color: '#69758a', fontSize: 14, lineHeight: 21, textAlign: 'center' },
   primaryButton: {
     minHeight: 52,
     borderRadius: 10,
@@ -920,13 +1033,15 @@ const styles = StyleSheet.create({
     backgroundColor: '#17285f',
   },
   projectPicker: {
-    width: 178,
+    flex: 1,
+    marginLeft: 10,
     height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 9,
     borderWidth: 1,
     borderColor: colors.line,
+    backgroundColor: '#fff',
     paddingHorizontal: 7,
   },
   projectIcon: { width: 32, height: 32, borderRadius: 7, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
@@ -1029,6 +1144,18 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, height: 46, color: colors.ink, fontSize: 16 },
   clearSearch: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#eff3fb', alignItems: 'center', justifyContent: 'center' },
   clearSearchText: { color: '#607089', fontSize: 18, lineHeight: 20 },
+  filterToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingTop: 10 },
+  filterToggle: { height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', justifyContent: 'center', paddingHorizontal: 12 },
+  filterToggleText: { color: colors.blue, fontSize: 11, fontWeight: '800' },
+  resultCount: { marginLeft: 'auto', color: '#929bab', fontSize: 11, fontWeight: '700' },
+  filterPanel: { maxHeight: 280, marginTop: 8, marginHorizontal: 14, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff' },
+  filterGroup: { marginBottom: 12 },
+  filterGroupLabel: { marginBottom: 6, color: '#4a556b', fontSize: 11, fontWeight: '800' },
+  filterRowInline: { gap: 6 },
+  dateRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  dateInput: { flex: 1, height: 40, borderRadius: 8, borderWidth: 1, borderColor: '#dde3ec', paddingHorizontal: 10, color: colors.ink, fontSize: 13 },
+  searchLauncher: { height: 48, marginTop: 4, borderRadius: 9, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 },
+  searchLauncherText: { color: '#98a2b3', fontSize: 14 },
   filterRow: { gap: 6, paddingHorizontal: 14, paddingTop: 8 },
   filterChip: { height: 32, maxWidth: 150, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 11 },
   filterChipActive: { borderColor: '#3559c7', backgroundColor: '#edf2ff' },

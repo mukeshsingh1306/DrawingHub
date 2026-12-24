@@ -1540,7 +1540,6 @@
     width: min(220px, calc(100vw - 36px));
     min-height: 0;
     z-index: 50;
-    min-height: 198px;
     background: #fff;
     border: 1px solid #dde4ef;
     border-radius: 12px;

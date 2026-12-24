@@ -128,33 +128,22 @@ function Brand({ light = false }: { light?: boolean }) {
 
 function TopNav({ authenticated = false }: { authenticated?: boolean }) {
   const [open, setOpen] = useState(false)
-  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches)
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 760px)')
-    const update = () => setIsMobile(media.matches)
-    media.addEventListener('change', update)
-    update()
-    return () => media.removeEventListener('change', update)
-  }, [])
 
   return (
     <nav className="public-nav">
       <button className="brand" onClick={() => navigate('/')} aria-label="DrawingHub home">
         <Brand />
       </button>
-      <button className="nav-menu" onClick={() => setOpen(!open)} aria-label="Toggle navigation">
+      <button className="nav-menu" onClick={() => setOpen(!open)} aria-label="Toggle navigation" aria-expanded={open} aria-controls="public-nav-actions">
         <Icon name={open ? 'close' : 'menu'} />
       </button>
-      <div className={`nav-actions ${open ? 'open' : ''}`}>
+      <div id="public-nav-actions" className={`nav-actions ${open ? 'open' : ''}`}>
         {authenticated ? (
           <button className="button primary small" onClick={() => navigate('/projects')}>Open workspace</button>
         ) : (
           <>
             <button className="button ghost small" onClick={() => navigate('/sign-in')}>Sign in</button>
-            {!isMobile && (
-              <button className="button primary small" onClick={() => navigate('/register-project')}>Register project <Icon name="arrow" size={16} /></button>
-            )}
+            <button className="button primary small" onClick={() => navigate('/register-project')}>Register project <Icon name="arrow" size={16} /></button>
           </>
         )}
       </div>
