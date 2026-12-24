@@ -1,19 +1,279 @@
+import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+
 export interface HealthResponse {
   status: 'healthy' | 'degraded' | 'unconfigured';
   database: string;
   sqlErrorNumber?: number | null;
 }
 
-const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:7071/api';
+export interface SignedInUser {
+  userId: string;
+  displayName: string;
+  email: string;
+  isActive: boolean;
+}
+
+export interface LoginResponse {
+  accessToken: string;
+  refreshToken: string;
+  expiresAtUtc: string;
+  user: SignedInUser;
+}
+
+export interface ProjectSummary {
+  projectId: string;
+  projectCode: string;
+  name: string;
+  description: string | null;
+  status: string;
+  updatedAtUtc: string;
+  city?: string;
+}
+
+export interface Project {
+  projectId: string;
+  projectCode: string;
+  name: string;
+  description: string | null;
+  addressLine1?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  status: string;
+  contactPersonName: string;
+  contactEmail: string;
+  contactPhone: string;
+}
+
+export interface CurrentRevision {
+  revisionId: string;
+  revisionCode: string;
+  status: string;
+  isCurrent: boolean;
+}
+
+export interface Drawing {
+  drawingId: string;
+  projectId: string;
+  drawingNumber: string;
+  title: string;
+  description?: string;
+  discipline?: string;
+  building?: string;
+  block?: string;
+  zone?: string;
+  package?: string;
+  projectPhase?: string;
+  scale?: string;
+  sheetSize?: string;
+  units?: string;
+  currentRevision?: CurrentRevision | null;
+  hasNewerRevisionPending?: boolean;
+}
+
+export interface Dashboard {
+  projectId: string;
+  totalDrawings: number;
+  currentGfcDrawings: number;
+  newerRevisionPendingCount: number;
+  revisionsAwaitingReview: number;
+  revisionsAwaitingApproval: number;
+  recentUploads: unknown[];
+  recentWorkflowEvents: unknown[];
+  pendingActions: unknown[];
+}
+
+export interface Revision {
+  revisionId: string;
+  revisionCode: string;
+  status: string;
+  informationStatusCode?: string | null;
+  suitabilityCode?: string | null;
+  isCurrent: boolean;
+  revisionDate?: string | null;
+  createdAtUtc: string;
+  revisionNotes?: string | null;
+  changeDescription?: string | null;
+}
+
+const ACCESS_TOKEN_KEY = 'drawinghub.accessToken';
+const REFRESH_TOKEN_KEY = 'drawinghub.refreshToken';
+const USER_KEY = 'drawinghub.user';
+const PROJECT_KEY = 'drawinghub.projectId';
+
+const defaultApiUrl =
+  Platform.OS === 'android'
+    ? 'http://10.0.2.2:7071/api'
+    : 'http://127.0.0.1:7071/api';
+
+export const apiUrl = process.env.EXPO_PUBLIC_API_URL ?? defaultApiUrl;
+
+let inMemoryAccessToken: string | null = null;
+
+async function getSecure(key: string): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    try {
+      return globalThis.localStorage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+async function setSecure(key: string, value: string | null) {
+  if (Platform.OS === 'web') {
+    try {
+      value ? globalThis.localStorage?.setItem(key, value) : globalThis.localStorage?.removeItem(key);
+    } catch {
+      // The session remains in memory for the current web process.
+    }
+    return;
+  }
+  try {
+    value ? await SecureStore.setItemAsync(key, value) : await SecureStore.deleteItemAsync(key);
+  } catch {
+    // Native secure storage failure must not expose credentials in logs.
+  }
+}
+
+export async function getStoredSession(): Promise<{ user: SignedInUser | null; projectId: string | null }> {
+  const [userJson, projectId] = await Promise.all([
+    getSecure(USER_KEY),
+    getSecure(PROJECT_KEY),
+  ]);
+  inMemoryAccessToken = await getSecure(ACCESS_TOKEN_KEY);
+  let user: SignedInUser | null = null;
+  if (userJson) {
+    try {
+      user = JSON.parse(userJson) as SignedInUser;
+    } catch {
+      user = null;
+    }
+  }
+  return { user, projectId };
+}
+
+export async function clearSession() {
+  inMemoryAccessToken = null;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, null),
+    setSecure(REFRESH_TOKEN_KEY, null),
+    setSecure(USER_KEY, null),
+    setSecure(PROJECT_KEY, null),
+  ]);
+}
+
+export async function setStoredProject(projectId: string) {
+  await setSecure(PROJECT_KEY, projectId);
+}
 
 export async function getHealth(): Promise<HealthResponse> {
   const response = await fetch(`${apiUrl}/health`, {
     headers: { Accept: 'application/json' },
   });
+  if (!response.ok) throw new Error(`DrawApi returned ${response.status}`);
+  return response.json() as Promise<HealthResponse>;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (!inMemoryAccessToken) {
+    inMemoryAccessToken = await getSecure(ACCESS_TOKEN_KEY);
+  }
+  const response = await fetch(`${apiUrl}${path}`, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(inMemoryAccessToken ? { Authorization: `Bearer ${inMemoryAccessToken}` } : {}),
+      ...init?.headers,
+    },
+  });
 
   if (!response.ok) {
-    throw new Error(`DrawApi returned ${response.status}`);
+    let code = `HTTP_${response.status}`;
+    let message =
+      response.status === 401
+        ? 'Your session has expired. Sign in again.'
+        : response.status === 403
+          ? 'You do not have permission to access this project.'
+          : response.status >= 500
+            ? 'The service is temporarily unavailable.'
+            : 'The request could not be completed.';
+    try {
+      const body = await response.json() as { code?: string; title?: string; message?: string };
+      code = body.code ?? code;
+      message = body.title ?? body.message ?? message;
+    } catch {
+      // Keep the HTTP fallback.
+    }
+    throw new Error(message);
   }
 
-  return response.json() as Promise<HealthResponse>;
+  return response.json() as Promise<T>;
+}
+
+export async function login(email: string, password: string): Promise<LoginResponse> {
+  const result = await request<LoginResponse>('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  inMemoryAccessToken = result.accessToken;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, result.accessToken),
+    setSecure(REFRESH_TOKEN_KEY, result.refreshToken),
+    setSecure(USER_KEY, JSON.stringify(result.user)),
+  ]);
+  return result;
+}
+
+export async function logout() {
+  try {
+    await request<{ loggedOut: boolean }>('/v1/auth/logout', { method: 'POST' });
+  } finally {
+    await clearSession();
+  }
+}
+
+export function getProjects() {
+  return request<{ items: ProjectSummary[] }>('/v1/projects');
+}
+
+export function getProject(projectId: string) {
+  return request<Project>(`/v1/projects/${projectId}`);
+}
+
+export function getDashboard(projectId: string) {
+  return request<Dashboard>(`/v1/projects/${projectId}/dashboard`);
+}
+
+export function getDrawings(projectId: string, query = '') {
+  const params = query ? `?q=${encodeURIComponent(query)}&pageSize=100` : '?pageSize=100';
+  return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings${params}`);
+}
+
+export function getDrawing(projectId: string, drawingId: string) {
+  return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`);
+}
+
+export function getDrawingLevels(projectId: string, drawingId: string) {
+  return request<{ items: Array<{ levelCode: string; levelName: string | null; sortOrder: number }> }>(
+    `/v1/projects/${projectId}/drawings/${drawingId}/levels`,
+  );
+}
+
+export function getRevisions(projectId: string, drawingId: string) {
+  return request<{ items: Revision[] }>(`/v1/projects/${projectId}/drawings/${drawingId}/revisions`);
+}
+
+export function getRevisionHistory(projectId: string, drawingId: string, revisionId: string) {
+  return request<{ items: Array<{ action: string; fromStatus: string | null; toStatus: string; occurredAtUtc: string }> }>(
+    `/v1/projects/${projectId}/drawings/${drawingId}/revisions/${revisionId}/history`,
+  );
 }
