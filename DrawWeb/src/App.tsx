@@ -7,6 +7,7 @@ import {
   getProject,
   getProjectMembers,
   getProjects,
+  createDrawing,
   login,
   registerProject,
   type Dashboard,
@@ -491,16 +492,43 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
     return matchesQuery && matchesDiscipline && matchesStatus
   })
 
+  async function submitNewDrawing(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    const form = new FormData(event.currentTarget)
+    const location = String(form.get('buildingBlock') ?? '').trim()
+    const [building, ...blockParts] = location.split('/').map((part) => part.trim())
+    try {
+      await createDrawing(projectId, {
+        drawingNumber: String(form.get('drawingNumber') ?? '').trim(),
+        title: String(form.get('title') ?? '').trim(),
+        discipline: String(form.get('discipline') ?? ''),
+        projectPhase: String(form.get('projectPhase') ?? ''),
+        building,
+        block: blockParts.join('/').trim() || undefined,
+        scale: String(form.get('scale') ?? '').trim() || undefined,
+        sheetSize: String(form.get('sheetSize') ?? '').trim() || undefined,
+      })
+      navigate(`/projects/${projectId}/drawings`)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to create drawing.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   if (newDrawing) {
     return (
       <AppShell projectId={projectId} active="drawings">
         <div className="page-heading"><div><span className="breadcrumb">Drawing register / New</span><h1>Create drawing</h1></div><button className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings`)}>Cancel</button></div>
-        <form className="drawing-form panel-card" onSubmit={(event) => { event.preventDefault(); navigate(`/projects/${projectId}/drawings`) }}>
+        {error && <div className="form-alert error-alert">{error}</div>}
+        <form className="drawing-form panel-card" onSubmit={submitNewDrawing}>
           <div className="form-section"><h2>Drawing identity</h2><p>Structured fields remain searchable across the project register.</p>
-            <div className="form-grid"><label className="field"><span>Drawing number *</span><input required placeholder="DH001-A-01-01-PLAN-001" /></label><label className="field"><span>Title *</span><input required placeholder="Ground Floor Architectural Plan" /></label><label className="field"><span>Discipline</span><select><option>Architectural</option><option>Structural</option><option>Civil</option><option>Mechanical</option></select></label><label className="field"><span>Project phase</span><select><option>Construction</option><option>Concept</option><option>Detailed design</option></select></label></div>
+            <div className="form-grid"><label className="field"><span>Drawing number *</span><input name="drawingNumber" required placeholder="DH001-A-01-01-PLAN-001" /></label><label className="field"><span>Title *</span><input name="title" required placeholder="Ground Floor Architectural Plan" /></label><label className="field"><span>Discipline</span><select name="discipline"><option value="A">Architectural</option><option value="S">Structural</option><option value="C">Civil</option><option value="M">Mechanical</option></select></label><label className="field"><span>Project phase</span><select name="projectPhase"><option value="construction">Construction</option><option value="concept">Concept</option><option value="detailed-design">Detailed design</option></select></label></div>
           </div>
-          <div className="form-section"><h2>Location & metadata</h2><div className="form-grid"><label className="field"><span>Building / block</span><input placeholder="Tower A / Block 1" /></label><label className="field"><span>Level / location</span><input placeholder="Ground Floor" /></label><label className="field"><span>Scale</span><input placeholder="1:100" /></label><label className="field"><span>Sheet size</span><input placeholder="A1" /></label></div></div>
-          <div className="form-actions"><button type="submit" className="button primary">Create drawing <Icon name="arrow" /></button></div>
+          <div className="form-section"><h2>Location & metadata</h2><div className="form-grid"><label className="field"><span>Building / block</span><input name="buildingBlock" placeholder="Tower A / Block 1" /></label><label className="field"><span>Level / location</span><input name="level" placeholder="Ground Floor" /></label><label className="field"><span>Scale</span><input name="scale" placeholder="1:100" /></label><label className="field"><span>Sheet size</span><input name="sheetSize" placeholder="A1" /></label></div></div>
+          <div className="form-actions"><button type="submit" className="button primary" disabled={loading}>{loading ? 'Creating…' : 'Create drawing'}<Icon name="arrow" /></button></div>
         </form>
       </AppShell>
     )

@@ -140,6 +140,22 @@ export function getDrawings(projectId: string) {
   return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings`)
 }
 
+export function createDrawing(projectId: string, payload: {
+  drawingNumber: string
+  title: string
+  discipline?: string
+  projectPhase?: string
+  building?: string
+  block?: string
+  scale?: string
+  sheetSize?: string
+}) {
+  return request<{ drawingId: string; projectId: string; created: boolean }>(`/v1/projects/${projectId}/drawings`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
 export function getDrawing(projectId: string, drawingId: string) {
   return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`)
 }

@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text.Json.Serialization;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Data.SqlClient;
 
 namespace DrawApi;
 
@@ -50,9 +52,57 @@ public sealed class DrawingFunctions
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "v1/projects/{projectId:guid}/drawings")] HttpRequestData request,
         Guid projectId)
     {
-        var body = await ApiHelpers.ReadJson<object>(request);
-        if (body is null) return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Drawing payload is required.");
-        return await ApiHelpers.Json(request, HttpStatusCode.Created, new { drawingId = Guid.NewGuid(), projectId, created = true });
+        var payload = await ApiHelpers.ReadJson<CreateDrawingRequest>(request);
+        if (payload is null)
+            return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Drawing payload is required.");
+        if (string.IsNullOrWhiteSpace(payload.DrawingNumber) || string.IsNullOrWhiteSpace(payload.Title))
+            return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Drawing number and title are required.");
+
+        await using var connection = ApiHelpers.Connection();
+        await connection.OpenAsync();
+        var drawingId = Guid.NewGuid();
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        try
+        {
+            await using (var project = connection.CreateCommand())
+            {
+                project.Transaction = transaction;
+                project.CommandText = "SELECT 1 FROM dbo.Projects WHERE ProjectId=@ProjectId;";
+                project.Parameters.AddWithValue("@ProjectId", projectId);
+                if (await project.ExecuteScalarAsync() is null)
+                    return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Project not found.");
+            }
+
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO dbo.Drawings
+                    (DrawingId, ProjectId, DrawingNumber, Title, Discipline, Building, Block,
+                     ProjectPhase, Scale, SheetSize, CreatedByUserId, CreatedAtUtc, UpdatedAtUtc)
+                VALUES
+                    (@DrawingId, @ProjectId, @DrawingNumber, @Title, @Discipline, @Building, @Block,
+                     @ProjectPhase, @Scale, @SheetSize,
+                     '10000000-0000-0000-0000-000000000001', SYSUTCDATETIME(), SYSUTCDATETIME());
+                """;
+            insert.Parameters.AddWithValue("@DrawingId", drawingId);
+            insert.Parameters.AddWithValue("@ProjectId", projectId);
+            insert.Parameters.AddWithValue("@DrawingNumber", payload.DrawingNumber.Trim());
+            insert.Parameters.AddWithValue("@Title", payload.Title.Trim());
+            insert.Parameters.AddWithValue("@Discipline", (object?)NullIfWhiteSpace(payload.Discipline) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@Building", (object?)NullIfWhiteSpace(payload.Building) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@Block", (object?)NullIfWhiteSpace(payload.Block) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@ProjectPhase", (object?)NullIfWhiteSpace(payload.ProjectPhase) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@Scale", (object?)NullIfWhiteSpace(payload.Scale) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@SheetSize", (object?)NullIfWhiteSpace(payload.SheetSize) ?? DBNull.Value);
+            await insert.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
+            return await ApiHelpers.Json(request, HttpStatusCode.Created, new { drawingId, projectId, created = true });
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        {
+            await transaction.RollbackAsync();
+            return await ApiHelpers.Problem(request, HttpStatusCode.Conflict, "DRAWING_NUMBER_EXISTS", "A drawing with this number already exists.");
+        }
     }
 
     [Function("GetDrawing")]
@@ -110,4 +160,17 @@ public sealed class DrawingFunctions
         if (body is null) return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Levels payload is required.");
         return await ApiHelpers.Json(request, HttpStatusCode.OK, new { projectId, drawingId, updated = true });
     }
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private sealed record CreateDrawingRequest(
+        [property: JsonPropertyName("drawingNumber")] string? DrawingNumber,
+        [property: JsonPropertyName("title")] string? Title,
+        [property: JsonPropertyName("discipline")] string? Discipline,
+        [property: JsonPropertyName("projectPhase")] string? ProjectPhase,
+        [property: JsonPropertyName("building")] string? Building,
+        [property: JsonPropertyName("block")] string? Block,
+        [property: JsonPropertyName("scale")] string? Scale,
+        [property: JsonPropertyName("sheetSize")] string? SheetSize);
 }
