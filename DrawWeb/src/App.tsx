@@ -147,8 +147,6 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
         <Icon name={open ? 'close' : 'menu'} />
       </button>
       <div className={`nav-actions ${open ? 'open' : ''}`}>
-        <button className="nav-link" onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}>Features</button>
-        <button className="nav-link" onClick={() => document.getElementById('drawing-record')?.scrollIntoView({ behavior: 'smooth' })}>Drawing record</button>
         {authenticated ? (
           <button className="button primary small" onClick={() => navigate('/projects')}>Open workspace</button>
         ) : (
@@ -166,12 +164,7 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
 
 function LandingPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null)
-  const [search, setSearch] = useState('')
   useEffect(() => { getHealth().then(setHealth).catch(() => setHealth({ status: 'offline', database: 'DrawHub' })) }, [])
-
-  const filtered = search.trim()
-    ? ['A-101 · Ground Floor Plan', 'S-204 · Typical Floor Framing', 'M-033 · HVAC Riser']
-    : []
 
   return (
     <div className="landing">
@@ -183,65 +176,14 @@ function LandingPage() {
             <div className="release-chip"><span className="pulse-dot" /> Drawing register live <span>Beta</span></div>
             <h1>Build with confidence.<br /><em>using DrawingHub.</em></h1>
             <p>Find construction drawings and keep their current project metadata together in one clear register.</p>
-            <div className="hero-actions">
-              <button className="button primary large" onClick={() => navigate('/register-project')}>Register a project <Icon name="arrow" /></button>
-              <button className="button video large" onClick={() => document.getElementById('drawing-record')?.scrollIntoView({ behavior: 'smooth' })}>
-                <span className="play"><span /></span> View drawing record
-              </button>
-            </div>
-            <div className="trust-row">
-              <div className="avatar-stack"><span>AS</span><span>RM</span><span>JK</span></div>
-              <div><strong>Built around your project</strong><small>Drawings · Metadata · Files</small></div>
-            </div>
           </div>
-          <div className="hero-visual">
-            <div className="orb orb-one" /><div className="orb orb-two" />
-            <div className="drawing-window">
-              <div className="window-bar"><div className="window-dots"><span /><span /><span /></div><span>DH-A101-R2.pdf</span><span className="live-badge">PDF</span></div>
-              <div className="blueprint">
-                <div className="blueprint-grid" />
-                <svg className="floorplan" viewBox="0 0 500 330" fill="none">
-                  <path d="M58 54h384v224H58zM58 54l73 61h251l60-61M58 278l73-163M442 278l-60-163M131 115v163M382 115v163" />
-                  <path d="M180 115v163M278 115v163M131 170h251M131 226h251" />
-                  <circle cx="180" cy="170" r="28" /><circle cx="278" cy="226" r="34" />
-                  <path d="M180 142v56M152 170h56M278 192v68M244 226h68" />
-                  <g className="blueprint-labels"><text x="82" y="44">A-101</text><text x="327" y="300">TOWER 01</text><text x="24" y="171" transform="rotate(-90 24 171)">LEVEL 01</text></g>
-                </svg>
-                <div className="drawing-status"><span className="status-check"><Icon name="check" size={16} /></span><div><small>Drawing record</small><strong>LEVEL 01 · TOWER 01</strong></div></div>
-              </div>
-            </div>
-            <div className="revision-card">
-              <div className="revision-head"><span>Single drawing record</span><span className="revision-count">Metadata</span></div>
-              <div className="revision-steps">
-                <div className="revision-step complete"><span>R2</span><small>Revision</small></div>
-                <div className="revision-line" />
-                <div className="revision-step complete"><span>L1</span><small>Level</small></div>
-                <div className="revision-line active" />
-                <div className="revision-step current"><span>PDF</span><small>File</small></div>
-              </div>
-            </div>
+          <div className="hero-visual sample-drawing">
+            <DrawingPreview sample />
           </div>
-        </section>
-
-        <section className="demo-search">
-          <div>
-            <span className="section-kicker">TRY A DEMO SEARCH</span>
-            <h2>Find the right drawing instantly</h2>
-          </div>
-          <div className="search-box">
-            <Icon name="search" />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search drawing number, title or floor…" aria-label="Demo drawing search" />
-            {search && <button onClick={() => setSearch('')}>Clear</button>}
-          </div>
-          {search && (
-            <div className="demo-results">
-              {filtered.length ? filtered.filter((item) => item.toLowerCase().includes(search.toLowerCase())).map((item) => <button key={item}><Icon name="file" size={18} /><span>{item}</span><Icon name="arrow" size={16} /></button>) : <p>No sample match. Try “A-101” or “floor”.</p>}
-            </div>
-          )}
         </section>
 
         <section className="feature-section" id="features">
-          <div className="section-heading"><span className="section-kicker">ONE SOURCE OF TRUTH</span><h2>Everything your project needs.<br />Nothing it doesn’t.</h2></div>
+          <div className="section-heading"><h2>Everything your project needs.<br />Nothing it doesn’t.</h2></div>
           <div className="feature-grid">
             {[
               ['search', 'Instant drawing search', 'Find drawings by number, discipline, level, building or package.'],
@@ -258,7 +200,7 @@ function LandingPage() {
         </section>
 
         <section className="workflow-section" id="drawing-record">
-          <div className="workflow-copy"><span className="section-kicker">ONE SOURCE OF TRUTH</span><h2>One drawing. One clear record.</h2><p>Store the current revision, level, tower, issue date and file details together in the project register.</p></div>
+          <div className="workflow-copy"><h2>One drawing. One clear record.</h2><p>Store the current revision, level, tower, issue date and file details together in the project register.</p></div>
           <div className="workflow-track">
             {['Drawing', 'Revision', 'Location', 'File'].map((field, index) => <div className="workflow-node" key={field}><span>{index + 1}</span><strong>{field}</strong>{field === 'Drawing' && <small>PROJECT REGISTER</small>}</div>)}
           </div>
@@ -337,10 +279,9 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
     <div className="auth-shell">
       <aside className="auth-aside">
         <button className="brand brand-light" onClick={() => navigate('/')}><Brand light /></button>
-        <div className="auth-quote">
-          <span className="quote-mark">“</span>
-          <blockquote>Every project should know exactly what to build from.</blockquote>
-          <div className="quote-author"><span>DH</span><div><strong>DrawingHub</strong><small>Project delivery platform</small></div></div>
+        <div className="auth-intro">
+          <h2>Build from the right drawing.</h2>
+          <p>Find your project drawings, check revisions and preview files in one place.</p>
         </div>
       </aside>
       <main className="auth-main">

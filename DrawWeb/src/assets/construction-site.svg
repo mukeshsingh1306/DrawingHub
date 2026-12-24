@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Construction site with cranes and a building frame">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dbe7f8"/>
+      <stop offset="1" stop-color="#f7faff"/>
+    </linearGradient>
+    <pattern id="lattice" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M0 20 20 0M0 0 20 20" stroke="#f2a21f" stroke-width="1.4" fill="none"/>
+    </pattern>
+    <g id="site" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <!-- building frame under construction -->
+      <g stroke="#9db4d8" stroke-width="2">
+        <path d="M30 392V168M110 392V168M190 392V168M270 392V168"/>
+        <path d="M20 392h270M20 336h270M20 280h270M20 224h270M20 168h270" stroke-width="5"/>
+        <path d="M30 336 110 280M110 336 190 280M190 336 270 280M30 224 110 168M110 224 190 168M190 224 270 168" stroke-width="1.2" opacity=".7"/>
+        <path d="M30 168V128M110 168V128M190 168V128" stroke-dasharray="6 6"/>
+      </g>
+      <!-- scaffolding -->
+      <g stroke="#b9c8e2" stroke-width="1.4">
+        <path d="M300 392V196M330 392V196M300 196h30M300 252h30M300 308h30M300 364h30M300 392 330 364M300 308 330 252M300 252 330 196"/>
+      </g>
+      <!-- tower crane -->
+      <g stroke="#f2a21f" stroke-width="2.4">
+        <rect x="366" y="46" width="20" height="346" fill="url(#lattice)"/>
+        <path d="M356 392h40M366 392V46M386 392V46"/>
+        <path d="M376 46V18M376 28 190 46M376 28 500 46"/>
+        <path d="M150 46h390M150 46l36-18h160l40 18M376 18 540 46" stroke-width="2"/>
+        <path d="M250 46V92" stroke-width="1.2"/>
+        <rect x="240" y="92" width="20" height="14" fill="#f2a21f" opacity=".7"/>
+        <rect x="330" y="30" width="30" height="18" fill="#f2a21f" opacity=".45"/>
+      </g>
+      <!-- site materials -->
+      <g fill="#c6d4eb" stroke="none">
+        <rect x="410" y="366" width="42" height="26"/>
+        <rect x="458" y="378" width="30" height="14"/>
+      </g>
+    </g>
+  </defs>
+  <rect width="1200" height="420" fill="url(#sky)"/>
+  <use href="#site" transform="translate(-150 0)"/>
+  <use href="#site" transform="translate(1350 0) scale(-1 1)"/>
+  <!-- ground -->
+  <path d="M0 392h1200" stroke="#9db4d8" stroke-width="3"/>
+  <rect y="392" width="1200" height="28" fill="#e8eef8"/>
+  <path d="M0 404h1200" stroke="#d1dcee" stroke-width="1.5" stroke-dasharray="26 18"/>
+</svg>

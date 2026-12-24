@@ -7,10 +7,23 @@ type PreviewState =
   | { status: 'cad' }
   | { status: 'error'; message: string }
 
-export function DrawingPreview({ drawing }: { drawing: Drawing }) {
+const sampleFile = 'Sample.dwg'
+const sampleUrl = `${import.meta.env.BASE_URL}${sampleFile}`
+
+async function getSampleFile(signal: AbortSignal) {
+  const response = await fetch(sampleUrl, { signal })
+  if (!response.ok || response.headers.get('content-type')?.includes('text/html'))
+    throw new Error('The sample floor plan is unavailable.')
+  return response.arrayBuffer()
+}
+
+export function DrawingPreview(props: { drawing: Drawing } | { sample: true }) {
+  const drawing = 'drawing' in props ? props.drawing : null
+  const fileName = drawing ? drawing.fileName : sampleFile
+  const drawingId = drawing?.drawingId
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
   const cadContainer = useRef<HTMLDivElement>(null)
-  const fileType = drawing.fileType?.toUpperCase()
+  const fileType = drawing ? drawing.fileType?.toUpperCase() : 'DWG'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -21,7 +34,9 @@ export function DrawingPreview({ drawing }: { drawing: Drawing }) {
       if (fileType !== 'PDF' && fileType !== 'DWG' && fileType !== 'DXF')
         throw new Error('Preview is available for PDF, DWG and DXF files.')
 
-      const content = await getDrawingFile(drawing.drawingId, controller.signal)
+      const content = drawingId === undefined
+        ? await getSampleFile(controller.signal)
+        : await getDrawingFile(drawingId, controller.signal)
       if (disposed) return
       if (fileType === 'PDF') {
         pdfUrl = URL.createObjectURL(new Blob([content], { type: 'application/pdf' }))
@@ -59,7 +74,7 @@ export function DrawingPreview({ drawing }: { drawing: Drawing }) {
         simpleUi: false,
       })
       if (!manager) throw new Error('Unable to initialize the CAD viewer.')
-      const opened = await manager.openDocument(drawing.fileName || `drawing.${fileType.toLowerCase()}`, content, {
+      const opened = await manager.openDocument(fileName || `drawing.${fileType.toLowerCase()}`, content, {
         mode: AcEdOpenMode.Read,
         openViewMode: AcApOpenViewMode.Extents,
       })
@@ -79,14 +94,17 @@ export function DrawingPreview({ drawing }: { drawing: Drawing }) {
       if (pdfUrl) URL.revokeObjectURL(pdfUrl)
       if (manager) void manager.destroy().catch((error: unknown) => console.error('Unable to release CAD viewer resources:', error))
     }
-  }, [drawing.drawingId, drawing.drawingFilePath, drawing.fileName, fileType])
+  }, [drawingId, drawing?.drawingFilePath, fileName, fileType])
 
   return (
     <section className="drawing-preview panel-card">
-      <div className="preview-toolbar"><span>Sheet preview</span><span>{fileType ?? 'No file'}</span></div>
+      <div className="preview-toolbar">
+        {drawing ? <><span>Sheet preview</span><span>{fileType ?? 'No file'}</span></> :
+          <><h2>Sample drawing</h2><span>{sampleFile}</span></>}
+      </div>
       <div className="drawing-preview-content">
         {(fileType === 'DWG' || fileType === 'DXF') && <div className="cad-preview" ref={cadContainer} aria-label="CAD drawing preview" />}
-        {preview.status === 'pdf' && <iframe className="pdf-frame" src={preview.url} title={`Preview of ${drawing.fileName ?? 'drawing PDF'}`} />}
+        {preview.status === 'pdf' && <iframe className="pdf-frame" src={preview.url} title={`Preview of ${fileName ?? 'drawing PDF'}`} />}
         {preview.status === 'loading' && <div className="preview-message" role="status">Loading drawing preview…</div>}
         {preview.status === 'error' && <div className="preview-message" role="alert">{preview.message}</div>}
       </div>

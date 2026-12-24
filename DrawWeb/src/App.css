@@ -1693,3 +1693,48 @@ button.update-row {
     height: 360px;
   }
 }
+
+@media (min-width: 761px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    padding-bottom: 56px;
+    gap: 36px;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .hero-copy > p,
+  .hero h1 {
+    margin-inline: auto;
+  }
+
+  .hero h1 em::after {
+    margin-inline: auto;
+  }
+
+  .hero-visual.sample-drawing {
+    width: min(100%, 980px);
+  }
+
+  .sample-drawing .drawing-preview-content {
+    aspect-ratio: 16 / 9;
+  }
+}
+
+.hero-copy {
+  width: 100%;
+  padding: 72px 24px 64px;
+  border: 1px solid #dbe4f2;
+  border-radius: 20px;
+  background: #f4f8ff url('./assets/construction-site.svg') center bottom / cover no-repeat;
+  overflow: hidden;
+}
+
+@media (max-width: 760px) {
+  .hero-copy {
+    padding: 40px 18px 140px;
+    background-size: auto 130px;
+    background-position: left bottom;
+  }
+}

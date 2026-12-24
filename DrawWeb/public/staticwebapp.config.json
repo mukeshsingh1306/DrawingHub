@@ -1,8 +1,12 @@
 {
+  "mimeTypes": {
+    ".dwg": "application/acad"
+  },
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": [
       "/assets/*",
+      "/Sample.dwg",
       "/favicon.svg",
       "/icons.svg"
     ]
