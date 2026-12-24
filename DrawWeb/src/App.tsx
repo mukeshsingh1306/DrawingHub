@@ -11,36 +11,36 @@ import {
   downloadProjectDrawing,
   uploadProjectDrawing,
   getHealth,
-  getProjects,
   createProjectDrawing,
   login,
   type Dashboard,
   type Drawing,
   type HealthResponse,
   type CurrentProject,
-  type ProjectSummary,
   type SignedInUser,
 } from './api'
 import './App.css'
 import { DrawingPreview } from './DrawingPreview'
 
-const DEMO_PROJECT_ID = '20000000-0000-0000-0000-000000000001'
+import { emptyFilters, filterDrawings } from './drawingSearch'
 
-function getSignedInUser(): SignedInUser {
+function getSignedInUser(): SignedInUser | null {
   const stored = sessionStorage.getItem('drawinghub-user')
   if (stored) {
     try {
-      return JSON.parse(stored) as SignedInUser
+      const user = JSON.parse(stored)
+      if (user?.isActive && user.projectId && user.displayName && sessionStorage.getItem('drawinghub-token')) return user
     } catch {
       sessionStorage.removeItem('drawinghub-user')
     }
   }
-  return {
-    userId: '10000000-0000-0000-0000-000000000001',
-    displayName: 'Demo Project Administrator',
-    email: 'demo.user@example.com',
-    isActive: true,
-  }
+  return null
+}
+
+function signOut() {
+  sessionStorage.removeItem('drawinghub-user')
+  sessionStorage.removeItem('drawinghub-token')
+  navigate('/sign-in')
 }
 
 function getInitials(name: string) {
@@ -102,13 +102,13 @@ function navigate(path: string) {
 }
 
 function usePath() {
-  const [path, setPath] = useState(window.location.pathname)
+  const [path, setPath] = useState(window.location.href)
   useEffect(() => {
-    const update = () => setPath(window.location.pathname)
+    const update = () => setPath(window.location.href)
     window.addEventListener('popstate', update)
     return () => window.removeEventListener('popstate', update)
   }, [])
-  return path
+  return new URL(path)
 }
 
 function StatusPill({ status }: { status: string }) {
@@ -150,7 +150,7 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
         <button className="nav-link" onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}>Features</button>
         <button className="nav-link" onClick={() => document.getElementById('drawing-record')?.scrollIntoView({ behavior: 'smooth' })}>Drawing record</button>
         {authenticated ? (
-          <button className="button primary small" onClick={() => navigate(`/projects/${DEMO_PROJECT_ID}/dashboard`)}>Open workspace</button>
+          <button className="button primary small" onClick={() => navigate('/projects')}>Open workspace</button>
         ) : (
           <>
             <button className="button ghost small" onClick={() => navigate('/sign-in')}>Sign in</button>
@@ -175,7 +175,7 @@ function LandingPage() {
 
   return (
     <div className="landing">
-      <TopNav />
+      <TopNav authenticated={!!getSignedInUser()} />
       <main>
         <section className="hero">
           <div className="hero-grid" />
@@ -303,6 +303,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
         sessionStorage.setItem('drawinghub-token', result.accessToken)
         sessionStorage.setItem('drawinghub-user', JSON.stringify({
           userId: result.userId,
+          projectId: result.projectId,
           displayName,
           email,
           isActive: true,
@@ -313,7 +314,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
         const result = await login(String(form.get('email') ?? ''), String(form.get('password') ?? ''))
         sessionStorage.setItem('drawinghub-token', result.accessToken)
         sessionStorage.setItem('drawinghub-user', JSON.stringify(result.user))
-        navigate(`/projects/${result.user.projectId ?? DEMO_PROJECT_ID}/dashboard`)
+        navigate(`/projects/${result.user.projectId}/dashboard`)
         return
       } else {
         setMessage(mode === 'forgot' ? 'If the account exists, reset instructions were sent.' : 'Verification complete.')
@@ -377,9 +378,43 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
   )
 }
 
-function AppShell({ projectId, active, children }: { projectId: string; active: string; children: ReactNode }) {
+function Workspace({ user, segments, query }: { user: SignedInUser; segments: string[]; query: string }) {
   const [mobileOpen, setMobileOpen] = useState(false)
-  const user = getSignedInUser()
+  const [project, setProject] = useState<CurrentProject | null>(null)
+  const [error, setError] = useState('')
+  const projectId = user.projectId
+  const [, routeProject, active, drawingId] = segments
+  useEffect(() => {
+    let current = true
+    getCurrentProject().then(data => {
+      if (data.projectId !== projectId) throw new Error('Your project has changed. Sign in again.')
+      if (current) setProject(data)
+    }).catch(reason => {
+      if (current) setError(reason instanceof Error ? reason.message : 'Unable to load your project.')
+    })
+    return () => { current = false }
+  }, [projectId])
+  useEffect(() => {
+    if (routeProject && routeProject !== projectId) {
+      window.history.replaceState({}, '', `/projects/${projectId}/dashboard`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
+  }, [routeProject, projectId])
+  if (error) return <div className="empty-state"><p role="alert">{error}</p><button className="button primary" onClick={signOut}>Sign in again</button></div>
+  if (!project || (routeProject && routeProject !== projectId)) return <div className="loading-panel">Loading your project…</div>
+
+  let content
+  if (!active) content = <ProjectsPage project={project} />
+  else if (active === 'dashboard') content = <DashboardPage project={project} user={user} />
+  else if (active === 'drawings' && drawingId && drawingId !== 'new')
+    content = <DrawingDetailPage key={drawingId} projectId={projectId} drawingId={drawingId} />
+  else if (active === 'drawings' && drawingId === 'new') content = <NewDrawingPage projectId={projectId} />
+  else if (active === 'drawings')
+    content = <DrawingsPage key={query} projectId={projectId} initialQuery={query} />
+  else if (active === 'activity') content = <ActivityPage project={project} />
+  else if (active === 'settings') content = <SettingsPage project={project} user={user} />
+  else content = <NotFound />
+
   const initials = getInitials(user.displayName)
   const nav = [
     ['dashboard', 'grid', 'Overview'],
@@ -390,68 +425,65 @@ function AppShell({ projectId, active, children }: { projectId: string; active: 
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
-        <button className="brand sidebar-brand" onClick={() => navigate('/projects')}><Brand /></button>
-        <div className="project-switcher" onClick={() => navigate('/projects')} role="button" tabIndex={0}>
+        <button className="brand sidebar-brand" onClick={() => { setMobileOpen(false); navigate('/projects') }}><Brand /></button>
+        <button className="project-switcher" onClick={() => { setMobileOpen(false); navigate('/projects') }}>
           <span className="project-avatar"><Icon name="building" size={18} /></span>
-          <span><small>Current project</small><strong>DrawingHub Tower</strong></span>
+          <span><small>Current project</small><strong>{project.name}</strong></span>
           <span className="chevron">⌄</span>
-        </div>
+        </button>
         <div className="sidebar-nav">
           {nav.map(([route, icon, label]) => (
             <button key={route} className={active === route ? 'active' : ''} onClick={() => { navigate(`/projects/${projectId}/${route}`); setMobileOpen(false) }}>
               <Icon name={icon} /><span>{label}</span>
-              {route === 'activity' && <em>4</em>}
             </button>
           ))}
         </div>
         <div className="sidebar-bottom">
-          <div className="health-mini"><span className="online" /><div><small>Workspace</small><strong>All systems normal</strong></div></div>
-          <button className="user-menu" onClick={() => { sessionStorage.clear(); navigate('/sign-in') }}>
-            <span className="user-avatar">{initials}</span><span><strong>{user.displayName}</strong><small>Project Admin</small></span><Icon name="logout" size={18} />
+          <div className="health-mini"><div><small>{project.projectCode}</small><strong>{project.status}</strong></div></div>
+          <button className="user-menu" onClick={signOut} title="Sign out">
+            <span className="user-avatar">{initials}</span><span><strong>{user.displayName}</strong><small>Sign out</small></span><Icon name="logout" size={18} />
           </button>
         </div>
       </aside>
       <main className="workspace">
         <header className="workspace-header">
           <button className="mobile-menu" onClick={() => setMobileOpen(!mobileOpen)}><Icon name={mobileOpen ? 'close' : 'menu'} /></button>
-          <div className="header-search"><Icon name="search" size={18} /><input placeholder="Search drawings and revisions…" aria-label="Workspace search" /><kbd>⌘ K</kbd></div>
-          <div className="header-actions"><button className="icon-button" aria-label="Notifications"><span className="notification-dot" /><Icon name="activity" /></button><button className="header-avatar" title={user.displayName}>{initials}</button></div>
+          <form className="header-search" role="search" onSubmit={event => {
+            event.preventDefault()
+            const term = String(new FormData(event.currentTarget).get('q')).trim()
+            navigate(`/projects/${projectId}/drawings${term ? `?q=${encodeURIComponent(term)}` : ''}`)
+            event.currentTarget.reset()
+          }}>
+            <input name="q" placeholder="Search drawings and revisions…" aria-label="Workspace search" />
+            <button className="text-button" aria-label="Search drawings"><Icon name="search" size={18} /></button>
+          </form>
+          <div className="header-actions"><button className="icon-button" aria-label="Project activity" onClick={() => navigate(`/projects/${projectId}/activity`)}><Icon name="activity" /></button><button className="header-avatar" title={user.displayName} onClick={() => navigate(`/projects/${projectId}/settings`)}>{initials}</button></div>
         </header>
-        <div className="workspace-content">{children}</div>
+        <div className="workspace-content">{content}</div>
       </main>
     </div>
   )
 }
 
-function ProjectsPage() {
-  const [projects, setProjects] = useState<ProjectSummary[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    getProjects().then((data) => setProjects(data.items)).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load projects')).finally(() => setLoading(false))
-  }, [])
+function ProjectsPage({ project }: { project: CurrentProject }) {
   return (
-    <AppShell projectId={DEMO_PROJECT_ID} active="dashboard">
-      <div className="page-heading"><div><span className="section-kicker">WORKSPACES</span><h1>Your projects</h1></div><button className="button primary" onClick={() => navigate('/register-project')}><Icon name="plus" />New project</button></div>
-      {loading && <div className="loading-grid"><div /><div /><div /></div>}
-      {error && <div className="form-alert error-alert">{error}</div>}
-      {!loading && <div className="project-grid">{projects.map((project) => <button className="project-card" key={project.projectId} onClick={() => navigate(`/projects/${project.projectId}/dashboard`)}><div className="project-card-top"><span className="project-large-icon"><Icon name="building" /></span><StatusPill status={project.status} /></div><small>{project.projectCode}</small><h2>{project.name}</h2><p>{project.description ?? 'No project description'}</p><span className="open-project">Open workspace <Icon name="arrow" size={16} /></span></button>)}</div>}
-    </AppShell>
+    <>
+      <div className="page-heading"><h1>Your project</h1></div>
+      <div className="project-grid"><button className="project-card" onClick={() => navigate(`/projects/${project.projectId}/dashboard`)}><div className="project-card-top"><span className="project-large-icon"><Icon name="building" /></span><StatusPill status={project.status} /></div><small>{project.projectCode}</small><h2>{project.name}</h2><p>{project.description ?? 'No project description'}</p><span className="open-project">Open workspace <Icon name="arrow" size={16} /></span></button></div>
+    </>
   )
 }
 
-function DashboardPage({ projectId }: { projectId: string }) {
-  const [project, setProject] = useState<CurrentProject | null>(null)
+function DashboardPage({ project, user }: { project: CurrentProject; user: SignedInUser }) {
+  const { projectId } = project
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
   const [recentDrawings, setRecentDrawings] = useState<Drawing[]>([])
-  const user = getSignedInUser()
   const firstName = user.displayName.split(/\s+/)[0] || 'there'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
-    Promise.all([getCurrentProject(), getProjectDashboard(), getProjectDrawings()])
-      .then(([projectData, dashboardData, drawingsData]) => {
-        setProject(projectData)
+    Promise.all([getProjectDashboard(), getProjectDrawings()])
+      .then(([dashboardData, drawingsData]) => {
         setRecentDrawings(drawingsData.items.slice(0, 4))
         setDashboard({
           projectId: dashboardData.projectId,
@@ -466,7 +498,7 @@ function DashboardPage({ projectId }: { projectId: string }) {
     ['layers', 'Total drawings', dashboard.totalDrawings, 'Registered in this project'],
   ] : []
   return (
-    <AppShell projectId={projectId} active="dashboard">
+    <>
       {loading && <div className="loading-panel">Loading project overview…</div>}
       {error && <div className="form-alert error-alert">{error}</div>}
       {!loading && dashboard && project && (
@@ -483,12 +515,12 @@ function DashboardPage({ projectId }: { projectId: string }) {
               <div className="panel-title"><div><span className="section-kicker">DRAWING REGISTER</span><h2>Recent drawings</h2></div><button className="text-button" onClick={() => navigate(`/projects/${projectId}/drawings`)}>View register <Icon name="arrow" size={15} /></button></div>
               <div className="activity-table">
                 {recentDrawings.length ? recentDrawings.map((drawing) => (
-                  <div className="activity-row" key={drawing.drawingId}>
+                  <button className="activity-row" key={drawing.drawingId} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}>
                     <span className="file-icon"><Icon name="file" /></span>
                     <div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small></div>
                     <StatusPill status={drawing.fileType ?? 'No file'} />
                     <small className="activity-time">{drawing.revision ? `Rev ${drawing.revision}` : 'Drawing record'}</small>
-                  </div>
+                  </button>
                 )) : <p className="empty-copy">No drawings have been registered yet.</p>}
               </div>
             </section>
@@ -499,27 +531,24 @@ function DashboardPage({ projectId }: { projectId: string }) {
           </div>
         </>
       )}
-    </AppShell>
+    </>
   )
 }
 
-function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; newDrawing?: boolean }) {
+function useRegister() {
   const [drawings, setDrawings] = useState<Drawing[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
-  const [level, setLevel] = useState('All')
-  const [fileType, setFileType] = useState('All')
-  const [createdDrawingId, setCreatedDrawingId] = useState<string | null>(null)
   useEffect(() => {
     getProjectDrawings().then((data) => setDrawings(data.items)).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load drawings')).finally(() => setLoading(false))
-  }, [projectId])
-  const filtered = drawings.filter((drawing) => {
-    const matchesQuery = `${drawing.drawingNumber} ${drawing.title}`.toLowerCase().includes(query.toLowerCase())
-    const matchesLevel = level === 'All' || drawing.level === level
-    const matchesFileType = fileType === 'All' || drawing.fileType === fileType
-    return matchesQuery && matchesLevel && matchesFileType
-  })
+  }, [])
+  return { drawings, loading, error }
+}
+
+function NewDrawingPage({ projectId }: { projectId: string }) {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [createdDrawingId, setCreatedDrawingId] = useState<string | null>(null)
 
   async function submitNewDrawing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -558,9 +587,8 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
     }
   }
 
-  if (newDrawing) {
-    return (
-      <AppShell projectId={projectId} active="drawings">
+  return (
+      <>
         <div className="page-heading"><div><span className="breadcrumb">Drawing register / New</span><h1>Create drawing</h1></div><button className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings`)}>Cancel</button></div>
         {error && <div className="form-alert error-alert">{error}</div>}
         {createdDrawingId && <div className="form-alert">The drawing record was saved. Retry the upload or open the record to upload it later. Metadata edits on this form will not be saved.</div>}
@@ -571,19 +599,57 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
           <div className="form-section"><h2>Location & metadata</h2><div className="form-grid"><label className="field"><span>Building / block</span><input name="buildingBlock" placeholder="Tower A / Block 1" /></label><label className="field"><span>Level / floor</span><input name="level" placeholder="Ground Floor" /></label><label className="field full"><span>Description</span><input name="description" placeholder="Drawing description" /></label><label className="field full"><span>Drawing file *</span><input name="drawingFile" type="file" required accept=".dwg,.dxf,.pdf" /></label></div></div>
           <div className="form-actions">{createdDrawingId && <button type="button" className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings/${createdDrawingId}`)}>Open drawing</button>}<button type="submit" className="button primary" disabled={loading}>{loading ? 'Saving…' : createdDrawingId ? 'Retry upload' : 'Create drawing'}<Icon name="arrow" /></button></div>
         </form>
-      </AppShell>
-    )
+      </>
+  )
+}
+
+function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQuery: string }) {
+  const { drawings, loading, error } = useRegister()
+  const [filters, setFilters] = useState({ ...emptyFilters, query: initialQuery })
+  const [advanced, setAdvanced] = useState(false)
+  const invalidRange = !!filters.to && filters.from > filters.to
+  const filtered = filterDrawings(drawings, filters)
+  const advancedCount = [filters.from, filters.to, filters.tower, filters.floorLevel, filters.revision].filter(Boolean).length
+  function clearSearch() {
+    setFilters(emptyFilters)
+    if (initialQuery) navigate(`/projects/${projectId}/drawings`)
+  }
+  function selectFilter(key: 'level' | 'fileType' | 'tower' | 'floorLevel' | 'revision', label: string) {
+    const choices = [...new Set(drawings.map(d => d[key]).filter((value): value is string => !!value))].sort()
+    return <select aria-label={label} value={filters[key]} onChange={event => setFilters({ ...filters, [key]: event.target.value })}>
+      <option value="">All {label}</option>
+      {choices.map(value => <option key={value}>{value}</option>)}
+    </select>
   }
   return (
-    <AppShell projectId={projectId} active="drawings">
-      <div className="page-heading"><div><span className="breadcrumb">Project / Drawing register</span><h1>Drawings</h1><p>{drawings.length} registered drawings</p></div><button className="button primary" onClick={() => navigate(`/projects/${projectId}/drawings/new`)}><Icon name="plus" /> New drawing</button></div>
-      <div className="filter-bar"><div className="table-search"><Icon name="search" size={18} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search number or title…" /></div><select value={level} onChange={(event) => setLevel(event.target.value)}><option value="All">All levels</option><option>Ground Floor</option><option>Level 01</option><option>Level 02</option></select><select value={fileType} onChange={(event) => setFileType(event.target.value)}><option value="All">All file types</option><option>DWG</option><option>DXF</option><option>PDF</option></select></div>
+    <>
+      <div className="page-heading"><div><span className="breadcrumb">Project / Drawing register</span><h1>Drawings</h1><p aria-live="polite">{filtered.length} of {drawings.length} drawings</p></div><button className="button primary" onClick={() => navigate(`/projects/${projectId}/drawings/new`)}><Icon name="plus" /> New drawing</button></div>
+      <div className="filter-bar register-search">
+        <div className="table-search"><Icon name="search" size={18} /><input type="search" aria-label="Search register" value={filters.query} onChange={event => setFilters({ ...filters, query: event.target.value })} placeholder="Number, title, file or location…" /></div>
+        {selectFilter('level', 'levels')}
+        {selectFilter('fileType', 'file types')}
+        <button className="button ghost small" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+          {advanced ? 'Hide advanced search' : 'Advanced search'}{advancedCount > 0 && ` (${advancedCount})`}
+        </button>
+        <button className="text-button" onClick={clearSearch}>Clear all</button>
+        {advanced && <div className="advanced-fields">
+          <label className="field"><span>Date field</span><select value={filters.dateField} onChange={e => setFilters({ ...filters, dateField: e.target.value })}>
+            <option value="drawingDate">Drawing date</option><option value="uploadedAt">Uploaded (UTC)</option><option value="updatedAt">Last updated (UTC)</option>
+          </select></label>
+          <label className="field"><span>From</span><input type="date" value={filters.from} onChange={e => setFilters({ ...filters, from: e.target.value })} /></label>
+          <label className="field"><span>Through</span><input type="date" value={filters.to} onChange={e => setFilters({ ...filters, to: e.target.value })} /></label>
+          <label className="field"><span>Tower</span>{selectFilter('tower', 'towers')}</label>
+          <label className="field"><span>Floor</span>{selectFilter('floorLevel', 'floors')}</label>
+          <label className="field"><span>Revision</span>{selectFilter('revision', 'revisions')}</label>
+        </div>}
+      </div>
+      {invalidRange && <div role="alert" className="form-alert error-alert">The end date must be on or after the start date.</div>}
       {loading && <div className="loading-panel">Loading drawing register…</div>}
       {error && <div className="form-alert error-alert">{error}</div>}
-      {!loading && (
-        filtered.length ? <div className="drawing-table panel-card"><div className="drawing-table-head"><span>Drawing</span><span>Metadata</span><span>Revision</span><span>File type</span><span /></div>{filtered.map((drawing) => <button className="drawing-row" key={drawing.drawingId} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}><div className="drawing-name"><span className="drawing-icon"><Icon name="file" /></span><div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small></div></div><div><strong>{drawing.level ?? '—'} level</strong><small>{drawing.tower ?? '—'} · {drawing.floorLevel ?? '—'}</small></div><div><strong>{drawing.revision ?? 'No revision'}</strong><small>Current</small></div><div><StatusPill status={drawing.fileType ?? 'Draft'} /></div><Icon name="arrow" size={17} /></button>)}</div> : <div className="empty-state"><Icon name="search" size={28} /><h2>No drawings found</h2><p>Adjust the filters or add a new drawing.</p><button className="button primary" onClick={() => setQuery('')}>Clear search</button></div>
+      {!loading && !error && !invalidRange && (
+        filtered.length ? <div className="drawing-table panel-card"><div className="drawing-table-head"><span>Drawing</span><span>Metadata</span><span>Revision</span><span>File type</span><span /></div>{filtered.map((drawing) => <button className="drawing-row" key={drawing.drawingId} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}><div className="drawing-name"><span className="drawing-icon"><Icon name="file" /></span><div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small></div></div><div><strong>{drawing.level ?? '—'} level</strong><small>{drawing.tower ?? '—'} · {drawing.floorLevel ?? '—'}</small></div><div><strong>{drawing.revision ?? 'No revision'}</strong><small>Current</small></div><div><StatusPill status={drawing.fileType ?? 'Draft'} /></div><Icon name="arrow" size={17} /></button>)}</div> : <div className="empty-state"><Icon name="search" size={28} /><h2>No drawings found</h2><p>Adjust the filters or add a new drawing.</p><button className="button primary" onClick={clearSearch}>Clear search</button></div>
       )}
-    </AppShell>
+    </>
   )
 }
 
@@ -673,7 +739,7 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
     }
   }
   return (
-    <AppShell projectId={projectId} active="drawings">
+    <>
       {loading && <div className="loading-panel">Loading drawing…</div>}
       {error && <div className="form-alert error-alert">{error}</div>}
       {!loading && drawing && (
@@ -703,16 +769,66 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
           </div>}
         </>
       )}
-    </AppShell>
+    </>
   )
 }
 
-function SimplePage({ projectId, page }: { projectId: string; page: 'settings' | 'activity' }) {
-  return <AppShell projectId={projectId} active={page}><div className="page-heading"><div><span className="breadcrumb">Project / {page}</span><h1>{page === 'settings' ? 'Project settings' : 'Project activity'}</h1></div></div><div className="empty-state panel-card"><Icon name={page === 'settings' ? 'settings' : 'activity'} size={28} /><h2>{page === 'settings' ? 'Workspace settings' : 'Activity history unavailable'}</h2><p>{page === 'settings' ? 'Project standards, naming rules and drawing metadata settings will appear here.' : 'The single drawing record model does not retain revision or workflow history.'}</p></div></AppShell>
+function ActivityPage({ project }: { project: CurrentProject }) {
+  const { drawings, loading, error } = useRegister()
+  return <>
+    <div className="page-heading"><div><span className="breadcrumb">{project.name}</span><h1>Project activity</h1>
+      <p>Latest update for each drawing, newest first. Open a drawing to see its current file and metadata.</p>
+    </div></div>
+    {loading && <div className="loading-panel">Loading activity…</div>}
+    {error && <div className="form-alert error-alert">{error}</div>}
+    {!loading && !error && <section className="panel-card register-panel">
+      {drawings.length === 0 && <div className="empty-state"><h2>No drawing updates yet</h2>
+        <p>Register your first drawing to start tracking changes.</p>
+        <button className="button primary" onClick={() => navigate(`/projects/${project.projectId}/drawings/new`)}>Add drawing</button>
+      </div>}
+      {drawings.map(drawing => (
+        <button key={drawing.drawingId} className="activity-row update-row" onClick={() => navigate(`/projects/${project.projectId}/drawings/${drawing.drawingId}`)}>
+          <span className="file-icon"><Icon name="file" /></span>
+          <span><strong>{drawing.drawingNumber} · {drawing.title}</strong>
+            <small>{drawing.revision && `Rev ${drawing.revision} · `}{drawing.fileName}</small>
+            <small>{drawing.updatedAt ? `Updated ${drawing.updatedAt.slice(0, 16).replace('T', ' ')} UTC` : 'Update time not recorded'}</small>
+          </span>
+          <Icon name="arrow" size={17} />
+        </button>
+      ))}
+    </section>}
+  </>
+}
+
+function SettingsPage({ project, user }: { project: CurrentProject; user: SignedInUser }) {
+  return <>
+    <div className="page-heading"><div><span className="breadcrumb">{project.name}</span><h1>Project settings</h1>
+      <p>These details are read-only. Contact your project administrator to correct them.</p>
+    </div></div>
+    <div className="settings-grid">
+      <section className="panel-card drawing-form">
+        <div className="panel-title"><h2>Current project</h2><StatusPill status={project.status} /></div>
+        <dl className="metadata-list">
+          <div><dt>Name</dt><dd>{project.name}</dd></div>
+          <div><dt>Code</dt><dd>{project.projectCode}</dd></div>
+          <div><dt>City</dt><dd>{project.city || 'Not provided'}</dd></div>
+          <div><dt>Description</dt><dd>{project.description || 'Not provided'}</dd></div>
+        </dl>
+      </section>
+      <section className="panel-card drawing-form">
+        <div className="panel-title"><h2>Signed-in account</h2></div>
+        <dl className="metadata-list">
+          <div><dt>Name</dt><dd>{user.displayName}</dd></div>
+          <div><dt>Email</dt><dd>{user.email}</dd></div>
+        </dl>
+        <button className="button ghost small" onClick={signOut}><Icon name="logout" size={16} /> Sign out</button>
+      </section>
+    </div>
+  </>
 }
 
 export default function App() {
-  const path = usePath()
+  const { pathname: path, searchParams } = usePath()
   const segments = path.split('/').filter(Boolean)
 
   if (path === '/') return <LandingPage />
@@ -721,23 +837,16 @@ export default function App() {
   if (path === '/forgot-password') return <PublicFormPage mode="forgot" />
   if (path === '/reset-password') return <PublicFormPage mode="reset" />
   if (path === '/verify') return <PublicFormPage mode="verify" />
-  if (path === '/projects') {
-    return sessionStorage.getItem('drawinghub-token')
-      ? <ProjectsPage />
+  if (segments[0] === 'projects') {
+    const user = getSignedInUser()
+    return user
+      ? <Workspace key={user.projectId} user={user} segments={segments} query={searchParams.get('q') ?? ''} />
       : <PublicFormPage mode="sign-in" />
   }
+  return <NotFound />
+}
 
-  if (segments[0] === 'projects' && segments.length >= 3) {
-    if (!sessionStorage.getItem('drawinghub-token')) return <PublicFormPage mode="sign-in" />
-    const projectId = segments[1]
-    if (segments[2] === 'dashboard') return <DashboardPage projectId={projectId} />
-    if (segments[2] === 'drawings' && segments[3] === 'new') return <DrawingsPage projectId={projectId} newDrawing />
-    if (segments[2] === 'drawings' && segments[3]) return <DrawingDetailPage projectId={projectId} drawingId={segments[3]} />
-    if (segments[2] === 'drawings') return <DrawingsPage projectId={projectId} />
-    if (segments[2] === 'settings') return <SimplePage projectId={projectId} page="settings" />
-    if (segments[2] === 'activity') return <SimplePage projectId={projectId} page="activity" />
-  }
-
+function NotFound() {
   return (
     <div className="not-found">
       <span className="brand-mark"><span /><span /><span /></span>

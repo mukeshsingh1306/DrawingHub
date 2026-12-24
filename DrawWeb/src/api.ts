@@ -50,15 +50,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export interface ProjectSummary {
-  projectId: string
-  projectCode: string
-  name: string
-  description: string | null
-  status: string
-  updatedAtUtc: string
-}
-
 export interface Drawing {
   drawingId: string
   projectId: string
@@ -99,7 +90,7 @@ export interface SignedInUser {
   displayName: string
   email: string
   isActive: boolean
-  projectId?: string
+  projectId: string
 }
 
 export interface CurrentProject {
@@ -109,10 +100,6 @@ export interface CurrentProject {
   description: string | null
   city: string | null
   status: string
-}
-
-export function getProjects() {
-  return request<{ items: ProjectSummary[] }>('/v1/projects')
 }
 
 export function getCurrentProject() {

@@ -27,6 +27,18 @@ This documentation pack is for the existing solution with an **Azure Functions b
 - Keep Swagger/OpenAPI current as endpoints are added. Generate typed clients where practical.
 - Implement the database and API first, then web and mobile against the same API contract.
 
+## Web workspace
+
+The web app shows only the signed-in user's current project. This is a UI
+restriction, not server-side authorization. Older sessions without a project ID
+require signing in again.
+
+Search the register by drawing number, title, file name, location or revision.
+Advanced search combines project-specific filters with an inclusive date range
+for the drawing date, upload date or latest update. Activity shows the latest
+update per drawing rather than a full audit history. Select a recent drawing or
+activity row to open its details. Settings shows read-only project and account details.
+
 ## Drawing file storage
 
 On Azure, drawing bytes are stored in a **private Azure Blob container**, not the

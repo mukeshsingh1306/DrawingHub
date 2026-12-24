@@ -1594,6 +1594,82 @@
   background: #eef1f6;
 }
 
+button.project-switcher,
+button.activity-row {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+button.project-switcher {
+  height: auto;
+  min-height: 66px;
+}
+
+button.activity-row {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 10px 4px;
+}
+
+button.activity-row:is(:hover, :focus-visible) {
+  background: #edf4fa;
+}
+
+button.update-row {
+  grid-template-columns: 42px minmax(0, 1fr) 24px;
+}
+
+.settings-grid,
+.advanced-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+
+.filter-bar.register-search {
+  height: auto;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.register-search .table-search {
+  flex: 1 1 240px;
+}
+
+.register-search select {
+  height: 42px;
+}
+
+.advanced-fields {
+  flex-basis: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.advanced-fields :is(input, select),
+.header-search input,
+.table-search input {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .settings-grid,
+  .advanced-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .register-search .table-search {
+    flex-basis: 100%;
+  }
+}
+
 .cad-preview,
 .pdf-frame {
   width: 100%;
