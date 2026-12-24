@@ -47,13 +47,6 @@ export interface Project {
   contactPhone: string;
 }
 
-export interface CurrentRevision {
-  revisionId: string;
-  revisionCode: string;
-  status: string;
-  isCurrent: boolean;
-}
-
 export interface Drawing {
   drawingId: string;
   projectId: string;
@@ -69,33 +62,24 @@ export interface Drawing {
   scale?: string;
   sheetSize?: string;
   units?: string;
-  currentRevision?: CurrentRevision | null;
-  hasNewerRevisionPending?: boolean;
+  level?: string;
+  floorLevel?: string;
+  tower?: string;
+  revision?: string;
+  drawingDate?: string;
+  drawingFilePath?: string | null;
+  fileName?: string | null;
+  fileType?: string | null;
+  fileSize?: number | null;
+  uploadedBy?: string | null;
+  uploadedAt?: string;
+  updatedAt?: string;
 }
 
 export interface Dashboard {
   projectId: string;
   totalDrawings: number;
-  currentGfcDrawings: number;
-  newerRevisionPendingCount: number;
-  revisionsAwaitingReview: number;
-  revisionsAwaitingApproval: number;
   recentUploads: unknown[];
-  recentWorkflowEvents: unknown[];
-  pendingActions: unknown[];
-}
-
-export interface Revision {
-  revisionId: string;
-  revisionCode: string;
-  status: string;
-  informationStatusCode?: string | null;
-  suitabilityCode?: string | null;
-  isCurrent: boolean;
-  revisionDate?: string | null;
-  createdAtUtc: string;
-  revisionNotes?: string | null;
-  changeDescription?: string | null;
 }
 
 const ACCESS_TOKEN_KEY = 'drawinghub.accessToken';
@@ -220,7 +204,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function login(email: string, password: string): Promise<LoginResponse> {
-  const result = await request<LoginResponse>('/v1/auth/login', {
+  const result = await request<LoginResponse>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
@@ -245,6 +229,71 @@ export function getProjects() {
   return request<{ items: ProjectSummary[] }>('/v1/projects');
 }
 
+export function getCurrentProject() {
+  return request<ProjectSummary>('/projects/current');
+}
+
+export function getProjectDashboard() {
+  return request<{
+    projectId: string;
+    totalDrawings: number;
+    recentUploads: unknown[];
+    drawingsByLevel: Array<{ level: string; count: number }>;
+    drawingsByTower: Array<{ tower: string; count: number }>;
+    drawingsByFileType: Array<{ fileType: string; count: number }>;
+  }>('/dashboard');
+}
+
+export function getProjectDrawings(query = '') {
+  const params = query ? `?q=${encodeURIComponent(query)}&pageSize=100` : '?pageSize=100';
+  return request<{ items: Drawing[] }>(`/drawings${params}`);
+}
+
+export function getProjectDrawing(drawingId: string) {
+  return request<Drawing>(`/drawings/${drawingId}`);
+}
+
+export function createProjectDrawing(payload: {
+  drawingNumber: string;
+  title: string;
+  description?: string;
+  level?: string;
+  floorLevel?: string;
+  tower?: string;
+  revision?: string;
+  drawingDate?: string;
+  drawingFilePath: string;
+  fileName?: string;
+  fileSize?: number;
+}) {
+  return request<{ drawingId: string; projectId: string }>('/drawings', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateProjectDrawing(drawingId: string, payload: object) {
+  return request<{ drawingId: string; updated: boolean }>(`/drawings/${drawingId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteProjectDrawing(drawingId: string) {
+  return request<{ drawingId: string; deleted: boolean }>(`/drawings/${drawingId}`, { method: 'DELETE' });
+}
+
+export function downloadProjectDrawing(drawingId: string) {
+  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`);
+}
+
+export function uploadProjectDrawing(drawingId: string, fileName: string, fileSize?: number) {
+  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload`, {
+    method: 'POST',
+    body: JSON.stringify({ fileName, fileSize }),
+  });
+}
+
 export function getProject(projectId: string) {
   return request<Project>(`/v1/projects/${projectId}`);
 }
@@ -260,20 +309,4 @@ export function getDrawings(projectId: string, query = '') {
 
 export function getDrawing(projectId: string, drawingId: string) {
   return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`);
-}
-
-export function getDrawingLevels(projectId: string, drawingId: string) {
-  return request<{ items: Array<{ levelCode: string; levelName: string | null; sortOrder: number }> }>(
-    `/v1/projects/${projectId}/drawings/${drawingId}/levels`,
-  );
-}
-
-export function getRevisions(projectId: string, drawingId: string) {
-  return request<{ items: Revision[] }>(`/v1/projects/${projectId}/drawings/${drawingId}/revisions`);
-}
-
-export function getRevisionHistory(projectId: string, drawingId: string, revisionId: string) {
-  return request<{ items: Array<{ action: string; fromStatus: string | null; toStatus: string; occurredAtUtc: string }> }>(
-    `/v1/projects/${projectId}/drawings/${drawingId}/revisions/${revisionId}/history`,
-  );
 }

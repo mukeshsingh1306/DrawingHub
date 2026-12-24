@@ -1,0 +1,30 @@
+@baseUrl = http://localhost:7071/api
+@projectId = 20000000-0000-0000-0000-000000000001
+
+### Search drawing metadata (read-only; literal substring matching)
+QUERY {{baseUrl}}/drawings
+Authorization: Bearer project:{{projectId}}
+Content-Type: application/json
+
+{
+  "query": "ground floor"
+}
+
+### Existing GET listing is unchanged
+GET {{baseUrl}}/drawings
+Authorization: Bearer project:{{projectId}}
+
+### Blank query returns 400 VALIDATION_ERROR
+QUERY {{baseUrl}}/drawings
+Authorization: Bearer project:{{projectId}}
+Content-Type: application/json
+
+{
+  "query": " "
+}
+
+### Browser preflight permits QUERY
+OPTIONS {{baseUrl}}/drawings
+Origin: http://localhost:5173
+Access-Control-Request-Method: QUERY
+Access-Control-Request-Headers: content-type,authorization

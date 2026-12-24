@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
+  Alert,
   Image,
+  Linking,
   Pressable,
   RefreshControl,
   SafeAreaView,
@@ -14,23 +16,24 @@ import {
 } from 'react-native';
 import {
   clearSession,
-  getDashboard,
-  getDrawing,
-  getDrawingLevels,
-  getDrawings,
-  getProjects,
-  getRevisionHistory,
-  getRevisions,
+  deleteProjectDrawing,
+  downloadProjectDrawing,
+  getCurrentProject,
+  getProjectDashboard,
+  getProjectDrawing,
+  getProjectDrawings,
   getStoredSession,
   login,
   logout,
   setStoredProject,
+  updateProjectDrawing,
+  uploadProjectDrawing,
   type Dashboard,
   type Drawing,
   type ProjectSummary,
-  type Revision,
   type SignedInUser,
 } from './api';
+import * as DocumentPicker from 'expo-document-picker';
 
 type Screen =
   | 'welcome'
@@ -54,23 +57,6 @@ const colors = {
   amber: '#a56c16',
   red: '#b64e4b',
 };
-
-function formatStatus(status?: string) {
-  if (!status) return 'DRAFT';
-  if (status === 'GFC') return 'GOOD FOR CONSTRUCTION';
-  if (status === 'ForReview') return 'FOR REVIEW';
-  if (status === 'ForApproval') return 'FOR APPROVAL';
-  if (status === 'Draft') return 'DRAFT';
-  return status.toUpperCase();
-}
-
-function statusStyle(status?: string) {
-  if (status === 'GFC') return styles.statusGfc;
-  if (status === 'ForReview') return styles.statusReview;
-  if (status === 'ForApproval') return styles.statusApproval;
-  if (status === 'Rejected') return styles.statusRejected;
-  return styles.statusDraft;
-}
 
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
@@ -112,12 +98,13 @@ export default function App() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [selectedDrawing, setSelectedDrawing] = useState<Drawing | null>(null);
-  const [revisions, setRevisions] = useState<Revision[]>([]);
-  const [levels, setLevels] = useState<Array<{ levelCode: string; levelName: string | null }>>([]);
-  const [history, setHistory] = useState<Array<{ action: string; fromStatus: string | null; toStatus: string; occurredAtUtc: string }>>([]);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLevel, setEditLevel] = useState('');
+  const [editTower, setEditTower] = useState('');
+  const [editRevision, setEditRevision] = useState('');
   const [query, setQuery] = useState('');
   const [discipline, setDiscipline] = useState('All');
-  const [statusFilter, setStatusFilter] = useState('All');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -128,11 +115,9 @@ export default function App() {
       setUser(session.user);
       setLoading(true);
       try {
-        const result = await getProjects();
-        setProjects(result.items);
-        const saved = session.projectId && result.items.some((item) => item.projectId === session.projectId)
-          ? session.projectId
-          : result.items[0]?.projectId ?? null;
+        const project = await getCurrentProject();
+        setProjects([project]);
+        const saved = project.projectId;
         if (saved) {
           setProjectId(saved);
           await setStoredProject(saved);
@@ -158,7 +143,12 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setDashboard(await getDashboard(id));
+      const result = await getProjectDashboard();
+      setDashboard({
+        projectId: result.projectId,
+        totalDrawings: result.totalDrawings,
+        recentUploads: result.recentUploads,
+      });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
@@ -176,7 +166,8 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setProjects((await getProjects()).items);
+      const project = await getCurrentProject();
+      setProjects([project]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
@@ -188,7 +179,7 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setDrawings((await getDrawings(id, search)).items);
+      setDrawings((await getProjectDrawings(search)).items);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
@@ -211,29 +202,104 @@ export default function App() {
   const openDrawing = async (drawing: Drawing) => {
     if (!projectId) return;
     setSelectedDrawing(drawing);
-    setRevisions([]);
-    setLevels([]);
-    setHistory([]);
     setScreen('drawing-detail');
     setLoading(true);
     setError('');
     try {
-      const [detail, revisionResult, levelResult] = await Promise.all([
-        getDrawing(projectId, drawing.drawingId),
-        getRevisions(projectId, drawing.drawingId),
-        getDrawingLevels(projectId, drawing.drawingId),
-      ]);
-      setSelectedDrawing({ ...detail, currentRevision: drawing.currentRevision, hasNewerRevisionPending: drawing.hasNewerRevisionPending });
-      setRevisions(revisionResult.items);
-      setLevels(levelResult.items);
-      const current = revisionResult.items.find((revision) => revision.isCurrent);
-      if (current) {
-        setHistory((await getRevisionHistory(projectId, drawing.drawingId, current.revisionId)).items);
-      }
+      const detail = await getProjectDrawing(drawing.drawingId);
+      setSelectedDrawing(detail);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const downloadDrawing = async () => {
+    if (!selectedDrawing) return;
+    try {
+      const result = await downloadProjectDrawing(selectedDrawing.drawingId);
+      await Linking.openURL(result.downloadUrl);
+    } catch (reason) {
+      Alert.alert('Download unavailable', reason instanceof Error ? reason.message : 'Unable to download drawing.');
+    }
+  };
+
+  const deleteDrawing = () => {
+    if (!selectedDrawing) return;
+    Alert.alert(
+      'Delete drawing',
+      `Delete ${selectedDrawing.drawingNumber}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteProjectDrawing(selectedDrawing.drawingId);
+              setDrawings((items) => items.filter((item) => item.drawingId !== selectedDrawing.drawingId));
+              setSelectedDrawing(null);
+              setScreen('drawings');
+            } catch (reason) {
+              Alert.alert('Delete failed', reason instanceof Error ? reason.message : 'Unable to delete drawing.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const startEditing = () => {
+    if (!selectedDrawing) return;
+    setEditTitle(selectedDrawing.title);
+    setEditLevel(selectedDrawing.level ?? '');
+    setEditTower(selectedDrawing.tower ?? '');
+    setEditRevision(selectedDrawing.revision ?? '');
+    setEditing(true);
+  };
+
+  const saveDrawing = async () => {
+    if (!selectedDrawing) return;
+    try {
+      await updateProjectDrawing(selectedDrawing.drawingId, {
+        title: editTitle,
+        level: editLevel,
+        tower: editTower,
+        revision: editRevision,
+      });
+      setSelectedDrawing({
+        ...selectedDrawing,
+        title: editTitle,
+        level: editLevel,
+        tower: editTower,
+        revision: editRevision,
+      });
+      setEditing(false);
+      Alert.alert('Drawing updated', 'Drawing metadata was saved.');
+    } catch (reason) {
+      Alert.alert('Update failed', reason instanceof Error ? reason.message : 'Unable to update drawing.');
+    }
+  };
+
+  const uploadDrawing = async () => {
+    if (!selectedDrawing) return;
+    try {
+      const picker = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'application/x-autocad', 'application/dxf', 'application/octet-stream'],
+        copyToCacheDirectory: true,
+      });
+      if (picker.canceled || !picker.assets[0]) return;
+      const asset = picker.assets[0];
+      const extension = asset.name.split('.').pop()?.toLowerCase();
+      if (!extension || !['dwg', 'dxf', 'pdf'].includes(extension)) {
+        Alert.alert('Unsupported file', 'Select a DWG, DXF or PDF drawing.');
+        return;
+      }
+      await uploadProjectDrawing(selectedDrawing.drawingId, asset.name, asset.size);
+      Alert.alert('Upload accepted', `${asset.name} is ready for project upload.`);
+    } catch (reason) {
+      Alert.alert('Upload failed', reason instanceof Error ? reason.message : 'Unable to upload drawing.');
     }
   };
 
@@ -261,14 +327,8 @@ export default function App() {
   };
 
   const filteredDrawings = useMemo(() => drawings.filter((drawing) => {
-    const matchesDiscipline = discipline === 'All' || drawing.discipline === discipline;
-    const matchesStatus =
-      statusFilter === 'All'
-      || (statusFilter === 'GFC' && drawing.currentRevision?.status === 'GFC')
-      || (statusFilter === 'Pending' && drawing.hasNewerRevisionPending)
-      || drawing.currentRevision?.status === statusFilter;
-    return matchesDiscipline && matchesStatus;
-  }), [drawings, discipline, statusFilter]);
+    return discipline === 'All' || drawing.discipline === discipline;
+  }), [drawings, discipline]);
 
   if (screen === 'welcome') {
     return (
@@ -302,7 +362,7 @@ export default function App() {
             <Text style={styles.eyebrow}>CONSTRUCTION DRAWINGS</Text>
             <Text style={styles.welcomeTitle}>Build with confidence using DrawingHub.</Text>
             <Text style={styles.welcomeDescription}>
-              Find the right construction drawing, verify the latest revision, and keep every project team aligned.
+              Find the right construction drawing, verify its current revision, and keep project records aligned.
             </Text>
           </View>
           <View style={styles.welcomeActions}>
@@ -321,13 +381,9 @@ export default function App() {
       setLoading(true);
       setError('');
       try {
-        const result = await getProjects();
-        setProjects(result.items);
-        if (result.items.length === 1) {
-          await selectProject(result.items[0]);
-        } else {
-          setScreen(result.items.length ? 'projects' : 'home');
-        }
+        const project = await getCurrentProject();
+        setProjects([project]);
+        await selectProject(project);
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : 'Unable to load projects');
       } finally {
@@ -420,9 +476,6 @@ export default function App() {
                 <>
                   <View style={styles.metricGrid}>
                     <MetricCard label="Drawings" value={dashboard.totalDrawings} detail="Registered" />
-                    <MetricCard label="Current GFC" value={dashboard.currentGfcDrawings} detail="Good for construction" accent />
-                    <MetricCard label="Pending" value={dashboard.newerRevisionPendingCount} detail="Newer revision" />
-                    <MetricCard label="For review" value={dashboard.revisionsAwaitingReview} detail="Needs attention" />
                   </View>
                   <View style={styles.sectionHeader}>
                     <Text style={styles.sectionTitle}>Drawing register</Text>
@@ -436,16 +489,6 @@ export default function App() {
                     </View>
                     <Pressable style={styles.actionButton} onPress={() => setScreen('drawings')}><Text style={styles.actionButtonText}>Open</Text></Pressable>
                   </View>
-                  {dashboard.revisionsAwaitingReview > 0 && (
-                    <View style={styles.actionCard}>
-                      <View style={[styles.actionIcon, styles.actionIconAmber]}><Text style={styles.actionIconText}>R</Text></View>
-                      <View style={styles.actionCopy}>
-                        <Text style={styles.actionTitle}>Revisions awaiting review</Text>
-                        <Text style={styles.actionDetail}>{dashboard.revisionsAwaitingReview} item(s) need attention</Text>
-                      </View>
-                      <Pressable style={styles.actionButton} onPress={() => setScreen('activity')}><Text style={styles.actionButtonText}>View</Text></Pressable>
-                    </View>
-                  )}
                 </>
               )}
             </ScrollView>
@@ -477,16 +520,6 @@ export default function App() {
                   <FilterChip key={value} label={value === 'All' ? 'All disciplines' : value} active={discipline === value} onPress={() => setDiscipline(value)} />
                 ))}
               </ScrollView>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                {['All', 'GFC', 'ForReview', 'ForApproval', 'Pending'].map((value) => (
-                  <FilterChip
-                    key={value}
-                    label={value === 'All' ? 'All statuses' : value === 'Pending' ? 'Newer pending' : formatStatus(value)}
-                    active={statusFilter === value}
-                    onPress={() => setStatusFilter(value)}
-                  />
-                ))}
-              </ScrollView>
               <ScrollView
                 contentContainerStyle={styles.drawingList}
                 refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blue} />}
@@ -507,22 +540,11 @@ export default function App() {
                       <Text style={styles.drawingMeta}>
                         {[drawing.discipline ? `${drawing.discipline} discipline` : null, drawing.building, drawing.block].filter(Boolean).join(' · ') || 'Project drawing'}
                       </Text>
-                      <View style={styles.drawingStatusRow}>
-                        {drawing.currentRevision ? (
-                          <View style={[styles.statusPill, statusStyle(drawing.currentRevision.status)]}>
-                            <Text style={styles.statusPillText}>{formatStatus(drawing.currentRevision.status)}</Text>
-                          </View>
-                        ) : (
-                          <View style={[styles.statusPill, styles.statusDraft]}><Text style={styles.statusPillText}>DRAFT</Text></View>
-                        )}
-                        {drawing.hasNewerRevisionPending && (
-                          <View style={styles.pendingPill}><Text style={styles.pendingPillText}>NEWER REVISION PENDING</Text></View>
-                        )}
-                      </View>
+                      {drawing.revision ? <Text style={styles.drawingMeta}>Revision {drawing.revision}</Text> : null}
                     </View>
                     <View style={styles.revisionBox}>
                       <Text style={styles.revisionLabel}>REV</Text>
-                      <Text style={styles.revisionCode}>{drawing.currentRevision?.revisionCode ?? '—'}</Text>
+                      <Text style={styles.revisionCode}>{drawing.revision ?? '—'}</Text>
                     </View>
                   </Pressable>
                 ))}
@@ -540,10 +562,24 @@ export default function App() {
                 <Text style={styles.detailTitle}>{selectedDrawing.title}</Text>
               </View>
 
-              {selectedDrawing.hasNewerRevisionPending && (
-                <View style={styles.pendingBanner}>
-                  <Text style={styles.pendingBannerTitle}>NEWER REVISION PENDING</Text>
-                  <Text style={styles.pendingBannerCopy}>Use the current released revision until the pending change is approved.</Text>
+              <View style={styles.detailActions}>
+                <Pressable style={styles.detailActionButton} onPress={() => void uploadDrawing()}><Text style={styles.detailActionText}>Upload</Text></Pressable>
+                <Pressable style={styles.detailActionButton} onPress={() => void downloadDrawing()}><Text style={styles.detailActionText}>Download</Text></Pressable>
+                <Pressable style={styles.detailActionButton} onPress={startEditing}><Text style={styles.detailActionText}>Edit</Text></Pressable>
+                <Pressable style={[styles.detailActionButton, styles.detailActionDanger]} onPress={deleteDrawing}><Text style={styles.detailActionDangerText}>Delete</Text></Pressable>
+              </View>
+
+              {editing && (
+                <View style={styles.editCard}>
+                  <Text style={styles.detailCardTitle}>Edit drawing metadata</Text>
+                  <TextInput value={editTitle} onChangeText={setEditTitle} style={styles.editInput} placeholder="Title" />
+                  <TextInput value={editLevel} onChangeText={setEditLevel} style={styles.editInput} placeholder="Level" />
+                  <TextInput value={editTower} onChangeText={setEditTower} style={styles.editInput} placeholder="Tower" />
+                  <TextInput value={editRevision} onChangeText={setEditRevision} style={styles.editInput} placeholder="Revision" />
+                  <View style={styles.editActions}>
+                    <Pressable style={styles.secondaryButton} onPress={() => setEditing(false)}><Text style={styles.secondaryButtonText}>Cancel</Text></Pressable>
+                    <Pressable style={styles.primaryButtonSmall} onPress={() => void saveDrawing()}><Text style={styles.primaryButtonText}>Save</Text></Pressable>
+                  </View>
                 </View>
               )}
 
@@ -552,71 +588,26 @@ export default function App() {
               ) : (
                 <>
                   <View style={styles.detailCard}>
-                    <Text style={styles.detailCardTitle}>Current revision</Text>
+                    <Text style={styles.detailCardTitle}>Drawing revision</Text>
                     <View style={styles.currentRevisionRow}>
                       <View>
-                        <Text style={styles.detailRevisionCode}>{selectedDrawing.currentRevision?.revisionCode ?? 'NO REVISION'}</Text>
-                        <Text style={styles.detailRevisionStatus}>{formatStatus(selectedDrawing.currentRevision?.status)}</Text>
+                        <Text style={styles.detailRevisionCode}>{selectedDrawing.revision ?? 'NO REVISION'}</Text>
+                        <Text style={styles.detailRevisionStatus}>{selectedDrawing.drawingDate ?? 'No drawing date'}</Text>
                       </View>
-                      {selectedDrawing.currentRevision && (
-                        <View style={[styles.statusPill, statusStyle(selectedDrawing.currentRevision.status)]}>
-                          <Text style={styles.statusPillText}>{formatStatus(selectedDrawing.currentRevision.status)}</Text>
-                        </View>
-                      )}
                     </View>
                   </View>
 
                   <View style={styles.detailCard}>
                     <Text style={styles.detailCardTitle}>Drawing metadata</Text>
-                    <MetadataRow label="Discipline" value={selectedDrawing.discipline} />
-                    <MetadataRow label="Building" value={selectedDrawing.building} />
-                    <MetadataRow label="Block" value={selectedDrawing.block} />
-                    <MetadataRow label="Zone" value={selectedDrawing.zone} />
-                    <MetadataRow label="Package" value={selectedDrawing.package} />
-                    <MetadataRow label="Scale" value={selectedDrawing.scale} />
-                    <MetadataRow label="Sheet size" value={selectedDrawing.sheetSize} />
+                    <MetadataRow label="Level" value={selectedDrawing.level} />
+                    <MetadataRow label="Floor level" value={selectedDrawing.floorLevel} />
+                    <MetadataRow label="Tower" value={selectedDrawing.tower} />
+                    <MetadataRow label="Revision" value={selectedDrawing.revision} />
+                    <MetadataRow label="Drawing date" value={selectedDrawing.drawingDate} />
+                    <MetadataRow label="File name" value={selectedDrawing.fileName} />
+                    <MetadataRow label="File type" value={selectedDrawing.fileType} />
                   </View>
 
-                  {levels.length > 0 && (
-                    <View style={styles.detailCard}>
-                      <Text style={styles.detailCardTitle}>Levels</Text>
-                      {levels.map((level) => (
-                        <MetadataRow key={level.levelCode} label={level.levelCode} value={level.levelName} />
-                      ))}
-                    </View>
-                  )}
-
-                  <View style={styles.detailCard}>
-                    <View style={styles.detailCardHeader}>
-                      <Text style={styles.detailCardTitle}>Revision history</Text>
-                      <Text style={styles.countText}>{revisions.length}</Text>
-                    </View>
-                    {revisions.map((revision) => (
-                      <View key={revision.revisionId} style={styles.revisionRow}>
-                        <View style={[styles.timelineDot, revision.isCurrent && styles.timelineDotCurrent]} />
-                        <View style={styles.revisionRowCopy}>
-                          <Text style={styles.revisionRowTitle}>{revision.revisionCode}</Text>
-                          <Text style={styles.revisionRowStatus}>{formatStatus(revision.status)}</Text>
-                          {revision.changeDescription ? (
-                            <Text style={styles.revisionRowNote} numberOfLines={2}>{revision.changeDescription}</Text>
-                          ) : null}
-                        </View>
-                        {revision.isCurrent && <Text style={styles.currentText}>CURRENT</Text>}
-                      </View>
-                    ))}
-                  </View>
-
-                  {history.length > 0 && (
-                    <View style={styles.detailCard}>
-                      <Text style={styles.detailCardTitle}>Workflow history</Text>
-                      {history.map((item, index) => (
-                        <View key={`${item.action}-${index}`} style={styles.historyRow}>
-                          <Text style={styles.historyAction}>{item.action.replace(/([A-Z])/g, ' $1').trim()}</Text>
-                          <Text style={styles.historyStatus}>{formatStatus(item.toStatus)}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
                 </>
               )}
             </ScrollView>
@@ -638,32 +629,10 @@ export default function App() {
                 <Text style={styles.pageTitle}>Activity</Text>
               </View>
               {dashboard ? (
-                <>
-                  {dashboard.revisionsAwaitingReview > 0 && (
-                    <View style={styles.activityCard}>
-                      <View style={[styles.activityIcon, styles.actionIconAmber]}><Text style={styles.actionIconText}>R</Text></View>
-                      <View style={styles.activityCopy}>
-                        <Text style={styles.activityTitle}>Revision review requested</Text>
-                        <Text style={styles.activityDetail}>{dashboard.revisionsAwaitingReview} revision(s) are awaiting review</Text>
-                      </View>
-                    </View>
-                  )}
-                  {dashboard.revisionsAwaitingApproval > 0 && (
-                    <View style={styles.activityCard}>
-                      <View style={styles.activityIcon}><Text style={styles.actionIconText}>A</Text></View>
-                      <View style={styles.activityCopy}>
-                        <Text style={styles.activityTitle}>Approval required</Text>
-                        <Text style={styles.activityDetail}>{dashboard.revisionsAwaitingApproval} revision(s) are awaiting approval</Text>
-                      </View>
-                    </View>
-                  )}
-                  {dashboard.revisionsAwaitingReview === 0 && dashboard.revisionsAwaitingApproval === 0 && (
-                    <View style={styles.emptyState}>
-                      <Text style={styles.emptyTitle}>No new activity</Text>
-                      <Text style={styles.emptyCopy}>Project workflow updates will appear here.</Text>
-                    </View>
-                  )}
-                </>
+                <View style={styles.emptyState}>
+                  <Text style={styles.emptyTitle}>Activity history is not tracked</Text>
+                  <Text style={styles.emptyCopy}>The drawing register stores the current drawing record only.</Text>
+                </View>
               ) : (
                 <LoadingState label="Loading activity…" />
               )}
@@ -908,6 +877,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primaryButtonText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  primaryButtonSmall: {
+    height: 42,
+    borderRadius: 9,
+    backgroundColor: colors.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
   buttonDisabled: { opacity: 0.65 },
   signInContainer: { paddingHorizontal: 20, paddingBottom: 28, minHeight: '100%', backgroundColor: '#fff' },
   signInHeader: { height: 82, flexDirection: 'row', alignItems: 'center' },
@@ -1092,6 +1069,39 @@ const styles = StyleSheet.create({
   detailContent: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 30 },
   detailHeading: { marginBottom: 14 },
   detailTitle: { marginTop: 6, color: colors.navy, fontSize: 24, lineHeight: 29, letterSpacing: -0.8, fontWeight: '800' },
+  detailActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 10 },
+  detailActionButton: {
+    height: 38,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  detailActionText: { color: colors.blue, fontSize: 11, fontWeight: '800' },
+  detailActionDanger: { borderColor: '#ecc9c9' },
+  detailActionDangerText: { color: '#b64e4b', fontSize: 11, fontWeight: '800' },
+  editCard: {
+    marginBottom: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: '#fff',
+    padding: 14,
+  },
+  editInput: {
+    height: 44,
+    marginTop: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#dde3ec',
+    paddingHorizontal: 12,
+    color: colors.ink,
+    fontSize: 14,
+  },
+  editActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 12 },
   pendingBanner: { marginBottom: 10, borderRadius: 10, borderWidth: 1, borderColor: '#f0d1bd', backgroundColor: '#fff6ed', padding: 12 },
   pendingBannerTitle: { color: '#9a5030', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   pendingBannerCopy: { marginTop: 5, color: '#7d6a5e', fontSize: 11, lineHeight: 16 },

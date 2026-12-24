@@ -13,7 +13,7 @@ public sealed class CorsFunctions
         var response = request.CreateResponse(HttpStatusCode.NoContent);
         response.Headers.Add("Access-Control-Allow-Origin", "*");
         response.Headers.Add("Access-Control-Allow-Headers", "content-type, authorization");
-        response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+        response.Headers.Add("Access-Control-Allow-Methods", "GET, QUERY, POST, PUT, PATCH, DELETE, OPTIONS");
         response.Headers.Add("Access-Control-Max-Age", "86400");
         return response;
     }

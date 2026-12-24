@@ -65,13 +65,6 @@ export interface Project extends ProjectSummary {
   contactPhone: string
 }
 
-export interface CurrentRevision {
-  revisionId: string
-  revisionCode: string
-  status: string
-  isCurrent: boolean
-}
-
 export interface Drawing {
   drawingId: string
   projectId: string
@@ -87,34 +80,24 @@ export interface Drawing {
   scale?: string
   sheetSize?: string
   units?: string
-  currentRevision?: CurrentRevision | null
-  hasNewerRevisionPending?: boolean
+  level?: string
+  floorLevel?: string
+  tower?: string
+  revision?: string
+  drawingDate?: string
+  drawingFilePath?: string | null
+  fileName?: string | null
+  fileType?: string | null
+  fileSize?: number | null
+  uploadedBy?: string | null
+  uploadedAt?: string
+  updatedAt?: string
 }
 
 export interface Dashboard {
   projectId: string
   totalDrawings: number
-  currentGfcDrawings: number
-  newerRevisionPendingCount: number
-  revisionsAwaitingReview: number
-  revisionsAwaitingApproval: number
   recentUploads: unknown[]
-  recentWorkflowEvents: unknown[]
-  pendingActions: unknown[]
-}
-
-export interface ProjectMember {
-  projectUserId: string
-  userId: string
-  displayName: string
-  email: string
-  role: string
-  status: string
-  canUpload: boolean
-  canReview: boolean
-  canApprove: boolean
-  canReleaseGfc: boolean
-  canDownload: boolean
 }
 
 export interface SignedInUser {
@@ -122,6 +105,16 @@ export interface SignedInUser {
   displayName: string
   email: string
   isActive: boolean
+  projectId?: string
+}
+
+export interface CurrentProject {
+  projectId: string
+  projectCode: string
+  name: string
+  description: string | null
+  city: string | null
+  status: string
 }
 
 export function getProjects() {
@@ -132,12 +125,111 @@ export function getProject(projectId: string) {
   return request<Project>(`/v1/projects/${projectId}`)
 }
 
-export function getProjectMembers(projectId: string) {
-  return request<{ items: ProjectMember[] }>(`/v1/projects/${projectId}/members`)
+export function getCurrentProject() {
+  return request<CurrentProject>('/projects/current')
 }
 
 export function getDrawings(projectId: string) {
   return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings`)
+}
+
+export function getProjectDrawings() {
+  return request<{ items: Drawing[] }>('/drawings')
+}
+
+export function getProjectDrawing(drawingId: string) {
+  return request<Drawing>(`/drawings/${drawingId}`)
+}
+
+export function getProjectDashboard() {
+  return request<{
+    projectId: string
+    totalDrawings: number
+    recentUploads: unknown[]
+    drawingsByLevel: Array<{ level: string; count: number }>
+    drawingsByTower: Array<{ tower: string; count: number }>
+    drawingsByFileType: Array<{ fileType: string; count: number }>
+  }>('/dashboard')
+}
+
+export function createProjectDrawing(payload: {
+  drawingNumber: string
+  title: string
+  description?: string
+  level?: string
+  floorLevel?: string
+  tower?: string
+  revision?: string
+  drawingDate?: string
+  drawingFilePath: string
+  fileName?: string
+  fileSize?: number
+}) {
+  return request<{ drawingId: string; projectId: string }>('/drawings', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateProjectDrawing(drawingId: string, payload: Partial<{
+  drawingNumber: string
+  title: string
+  description: string
+  level: string
+  floorLevel: string
+  tower: string
+  revision: string
+  drawingDate: string
+}>) {
+  return request<{ drawingId: string; updated: boolean }>(`/drawings/${drawingId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteProjectDrawing(drawingId: string) {
+  return request<{ drawingId: string; deleted: boolean }>(`/drawings/${drawingId}`, {
+    method: 'DELETE',
+  })
+}
+
+export function uploadProjectDrawing(drawingId: string, fileName: string, fileSize?: number) {
+  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload`, {
+    method: 'POST',
+    body: JSON.stringify({ fileName, fileSize }),
+  })
+}
+
+export function createProject(payload: {
+  name: string
+  projectCode?: string
+  description?: string
+  city?: string
+  contactPersonName?: string
+  contactEmail?: string
+  contactPhone?: string
+}) {
+  return request<{ projectId: string; projectCode: string; name: string; status: string }>('/projects', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function registerProjectUser(payload: {
+  projectId: string
+  name: string
+  email: string
+  phoneNumber?: string
+  password: string
+}) {
+  return request<{ userId: string; projectId: string; name: string; email: string; accessToken: string }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function downloadProjectDrawing(drawingId: string) {
+  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`)
 }
 
 export function createDrawing(projectId: string, payload: {
@@ -165,7 +257,7 @@ export function getDashboard(projectId: string) {
 }
 
 export function login(email: string, password: string) {
-  return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string; user: SignedInUser }>('/v1/auth/login', {
+  return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string; user: SignedInUser }>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   })
