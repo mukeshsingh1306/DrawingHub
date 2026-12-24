@@ -1,15 +1,15 @@
 :root {
   font-family: Inter, "Segoe UI", Arial, sans-serif;
-  color: #18233a;
-  background: #f6f8fc;
+  color: #17285f;
+  background: #f5f9fe;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --ink: #18233a;
+  --ink: #17285f;
   --muted: #718096;
   --line: #e1e7f1;
-  --blue: #3559c7;
-  --navy: #111a31;
+  --blue: #0874ca;
+  --navy: #17285f;
   --green: #168265;
   --amber: #c38a34;
 }

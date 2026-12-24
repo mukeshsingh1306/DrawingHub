@@ -114,18 +114,26 @@ function StatusPill({ status }: { status: string }) {
 
 function Brand({ light = false }: { light?: boolean }) {
   return (
-    <span className={`brand-lockup ${light ? 'brand-lockup-light' : ''}`}>
-      <span className="brand-name">
-        <span className="brand-mark"><span /><span /><span /></span>
-        <span>Drawing<span className="brand-accent">Hub</span></span>
-      </span>
-      <small>Powered by MAI Technologies</small>
-    </span>
+    <img
+      className={`brand-logo ${light ? 'brand-logo-light' : ''}`}
+      src="/drawinghub-logo.jpeg"
+      alt="DrawingHub — Powered by MAI Technologies"
+    />
   )
 }
 
 function TopNav({ authenticated = false }: { authenticated?: boolean }) {
   const [open, setOpen] = useState(false)
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const update = () => setIsMobile(media.matches)
+    media.addEventListener('change', update)
+    update()
+    return () => media.removeEventListener('change', update)
+  }, [])
+
   return (
     <nav className="public-nav">
       <button className="brand" onClick={() => navigate('/')} aria-label="DrawingHub home">
@@ -142,7 +150,9 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
         ) : (
           <>
             <button className="button ghost small" onClick={() => navigate('/sign-in')}>Sign in</button>
-            <button className="button primary small" onClick={() => navigate('/register-project')}>Register project <Icon name="arrow" size={16} /></button>
+            {!isMobile && (
+              <button className="button primary small" onClick={() => navigate('/register-project')}>Register project <Icon name="arrow" size={16} /></button>
+            )}
           </>
         )}
       </div>
@@ -167,8 +177,8 @@ function LandingPage() {
           <div className="hero-grid" />
           <div className="hero-copy">
             <div className="release-chip"><span className="pulse-dot" /> Drawing register live <span>Beta</span></div>
-            <h1>Build with confidence.<br /><em>Work from the right drawing.</em></h1>
-            <p>Store, search and track every drawing revision in one place. Give every project team clarity on what is current, pending and approved to build.</p>
+            <h1>Build with confidence.<br /><em>using DrawingHub.</em></h1>
+            <p>Find the right construction drawing, verify the latest revision, and keep every project team aligned.</p>
             <div className="hero-actions">
               <button className="button primary large" onClick={() => navigate('/register-project')}>Register a project <Icon name="arrow" /></button>
               <button className="button video large" onClick={() => document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' })}>

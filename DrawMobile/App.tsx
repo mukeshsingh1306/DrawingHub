@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   RefreshControl,
   SafeAreaView,
@@ -42,9 +43,9 @@ type Screen =
   | 'profile';
 
 const colors = {
-  navy: '#111a31',
-  blue: '#3559c7',
-  ink: '#18233a',
+  navy: '#17285f',
+  blue: '#0874ca',
+  ink: '#17285f',
   muted: '#718096',
   line: '#e1e7f1',
   surface: '#ffffff',
@@ -73,19 +74,12 @@ function statusStyle(status?: string) {
 
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
-    <View style={styles.brandRow}>
-      <View style={[styles.brandMark, compact && styles.brandMarkCompact]}>
-        <View style={[styles.brandBar, styles.brandBarOne]} />
-        <View style={[styles.brandBar, styles.brandBarTwo]} />
-        <View style={[styles.brandBar, styles.brandBarThree]} />
-      </View>
-      <View>
-        <Text style={[styles.brandText, compact && styles.brandTextCompact]}>
-          Drawing<Text style={styles.brandAccent}>Hub</Text>
-        </Text>
-        <Text style={styles.brandPowered}>Powered by MAI Technologies</Text>
-      </View>
-    </View>
+    <Image
+      source={require('./assets/drawinghub-logo.jpeg')}
+      style={[styles.brandLogo, compact && styles.brandLogoCompact]}
+      resizeMode="contain"
+      accessibilityLabel="DrawingHub — Powered by MAI Technologies"
+    />
   );
 }
 
@@ -306,9 +300,9 @@ export default function App() {
           </View>
           <View style={styles.welcomeCopy}>
             <Text style={styles.eyebrow}>CONSTRUCTION DRAWINGS</Text>
-            <Text style={styles.welcomeTitle}>Build from the right drawing.</Text>
+            <Text style={styles.welcomeTitle}>Build with confidence using DrawingHub.</Text>
             <Text style={styles.welcomeDescription}>
-              Find current revisions, review drawing status, and keep project teams aligned on site.
+              Find the right construction drawing, verify the latest revision, and keep every project team aligned.
             </Text>
           </View>
           <View style={styles.welcomeActions}>
@@ -835,11 +829,15 @@ function SignInScreen({ onBack, onSuccess }: { onBack: () => void; onSuccess: (u
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.canvas },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  brandLogo: { width: 210, height: 56 },
+  brandLogoCompact: { width: 176, height: 47 },
   brandMark: {
     width: 44,
     height: 44,
     borderRadius: 10,
     backgroundColor: colors.navy,
+    borderWidth: 1,
+    borderColor: '#0874ca',
     alignItems: 'center',
     justifyContent: 'flex-end',
     flexDirection: 'row',
@@ -856,7 +854,7 @@ const styles = StyleSheet.create({
   brandTextCompact: { fontSize: 18, lineHeight: 20 },
   brandAccent: { color: colors.blue },
   brandPowered: { marginTop: 3, color: '#8993a7', fontSize: 8, fontWeight: '700', letterSpacing: 0.2 },
-  welcome: { flex: 1, paddingHorizontal: 20, paddingBottom: 24, backgroundColor: '#f8fafc' },
+  welcome: { flex: 1, paddingHorizontal: 20, paddingBottom: 24, backgroundColor: '#f7fbff' },
   welcomeTop: { height: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   healthDotRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   healthDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#20a77a' },
@@ -940,8 +938,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     borderBottomWidth: 1,
-    borderBottomColor: colors.line,
-    backgroundColor: '#fff',
+    borderBottomColor: '#0874ca',
+    backgroundColor: '#17285f',
   },
   projectPicker: {
     width: 178,
