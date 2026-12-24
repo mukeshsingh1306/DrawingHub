@@ -113,32 +113,4 @@ public sealed class ProjectFunctions
         [JsonPropertyName("contactPhone")]
         public string? ContactPhone { get; init; }
     }
-
-    [Function("GetProject")]
-    public async Task<HttpResponseData> GetProject(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "v1/projects/{projectId:guid}")] HttpRequestData request,
-        Guid projectId)
-    {
-        await using var connection = ApiHelpers.Connection();
-        await connection.OpenAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT ProjectId, ProjectCode, Name, Description, AddressLine1, City, State, PostalCode, Country, ContactPersonName, ContactEmail, ContactPhone, Status FROM dbo.Projects WHERE ProjectId=@ProjectId;";
-        command.Parameters.AddWithValue("@ProjectId", projectId);
-        await using var reader = await command.ExecuteReaderAsync();
-        if (!await reader.ReadAsync())
-            return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Project not found.");
-        var item = new { projectId = reader.GetGuid(0), projectCode = reader.GetString(1), name = reader.GetString(2), description = reader.IsDBNull(3) ? null : reader.GetString(3), addressLine1 = reader.IsDBNull(4) ? null : reader.GetString(4), city = reader.IsDBNull(5) ? null : reader.GetString(5), state = reader.IsDBNull(6) ? null : reader.GetString(6), postalCode = reader.IsDBNull(7) ? null : reader.GetString(7), country = reader.IsDBNull(8) ? null : reader.GetString(8), contactPersonName = reader.GetString(9), contactEmail = reader.GetString(10), contactPhone = reader.GetString(11), status = reader.GetString(12) };
-        return await ApiHelpers.Json(request, HttpStatusCode.OK, item);
-    }
-
-    [Function("UpdateProject")]
-    public async Task<HttpResponseData> UpdateProject(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "v1/projects/{projectId:guid}")] HttpRequestData request,
-        Guid projectId)
-    {
-        var body = await ApiHelpers.ReadJson<object>(request);
-        return body is null
-            ? await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Request body is required.")
-            : await ApiHelpers.Json(request, HttpStatusCode.OK, new { projectId, updated = true });
-    }
 }

@@ -1,6 +1,6 @@
 // Runtime validation coverage for: DrawingHub API client behavior
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getHealth, login } from './api'
+import { getDrawingFile, getHealth, login, uploadProjectDrawing } from './api'
 
 describe('DrawingHub API client', () => {
   afterEach(() => {
@@ -42,11 +42,57 @@ describe('DrawingHub API client', () => {
     await login('demo.user@example.com', 'demo')
 
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining('/v1/auth/login'),
+      expect.stringContaining('/auth/login'),
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ email: 'demo.user@example.com', password: 'demo' }),
       }),
     )
+  })
+
+  it('sends drawing bytes instead of a filename-only JSON request', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ drawingId: 'drawing-id', fileType: 'PDF' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
+    const file = new File(['drawing data'], 'floor plan.pdf', { type: 'application/pdf' })
+
+    await uploadProjectDrawing('drawing-id', file)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/drawings/drawing-id/upload?fileName=floor%20plan.pdf'),
+      expect.objectContaining({
+        method: 'POST',
+        body: file,
+        headers: expect.objectContaining({
+          'Content-Type': 'application/octet-stream',
+          Authorization: 'Bearer project-token',
+        }),
+      }),
+    )
+  })
+
+  it('loads the bytes from the temporary drawing URL', async () => {
+    const bytes = new Uint8Array([37, 80, 68, 70]).buffer
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ downloadUrl: 'http://localhost/file' }) })
+      .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => bytes })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
+    const signal = new AbortController().signal
+
+    await expect(getDrawingFile('drawing-id', signal)).resolves.toBe(bytes)
+    expect(fetchMock).toHaveBeenLastCalledWith('http://localhost/file', { signal })
+  })
+
+  it('reports an unavailable file instead of returning a preview', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ downloadUrl: 'http://localhost/file' }) })
+      .mockResolvedValueOnce({ ok: false, status: 404 }))
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => null) })
+
+    await expect(getDrawingFile('drawing-id')).rejects.toThrow('HTTP 404')
   })
 })

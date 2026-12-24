@@ -27,6 +27,31 @@ This documentation pack is for the existing solution with an **Azure Functions b
 - Keep Swagger/OpenAPI current as endpoints are added. Generate typed clients where practical.
 - Implement the database and API first, then web and mobile against the same API contract.
 
+## Local development drawing files
+
+The Functions development host stores uploaded drawing bytes under the current user's
+local application-data directory in `DrawingHub/drawings`. Files are stored on that
+machine only; SQL snapshots do not include them. Previously placeholder-uploaded
+drawings must be uploaded again from their detail page. Download links expire after
+15 minutes or when the Functions process restarts.
+
+This local storage is disabled outside the development Functions host and on Azure.
+The existing project token is not secure authentication: use only non-sensitive
+test drawings and do not expose the development host to untrusted networks. Production
+storage requires private Blob Storage and proper authentication and authorization.
+PDF previews use the browser's PDF viewer. DWG and DXF previews use the local
+MLightCAD viewer and LibreDWG converter; LibreDWG is GPL-3.0 licensed. CAD files
+are parsed in the browser without uploading them to a third-party service. The
+viewer requires WebGL and locally available CAD fonts; missing fonts or unsupported
+CAD entities can affect preview fidelity.
+
+The CAD viewer uses `@mlightcad/libredwg-converter` 3.16.31 and
+`@mlightcad/libredwg-web` 0.9.16, both GPL-3.0. Their source repositories are
+<https://github.com/mlightcad/realdwg-web> and <https://github.com/mlightcad/libredwg-web>;
+the build includes the GPL license in `cad-assets/LICENSE-GPL-3.0.txt`. Review and
+fulfill the applicable license and corresponding-source requirements before distribution.
+The viewer's exact lodash peer is overridden with 4.18.1 to avoid known advisories.
+
 ## Important business-rule clarification
 
 Historical revisions are retained without a `SUPERSEDED` status, warning, or download-name prefix. The platform does not implement on-hold logic. Drawing register metadata should follow a configurable, ISO 19650-inspired naming/classification approach (originator, volume/system, level/location, type, role, discipline, classification, suitability, and CDE information status) while allowing project-specific conventions.

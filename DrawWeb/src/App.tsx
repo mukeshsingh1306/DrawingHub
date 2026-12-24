@@ -22,6 +22,7 @@ import {
   type SignedInUser,
 } from './api'
 import './App.css'
+import { DrawingPreview } from './DrawingPreview'
 
 const DEMO_PROJECT_ID = '20000000-0000-0000-0000-000000000001'
 
@@ -509,6 +510,7 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
   const [query, setQuery] = useState('')
   const [level, setLevel] = useState('All')
   const [fileType, setFileType] = useState('All')
+  const [createdDrawingId, setCreatedDrawingId] = useState<string | null>(null)
   useEffect(() => {
     getProjectDrawings().then((data) => setDrawings(data.items)).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load drawings')).finally(() => setLoading(false))
   }, [projectId])
@@ -533,7 +535,7 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
       const fileType = file.name.split('.').pop()?.toLowerCase()
       if (!fileType || !['dwg', 'dxf', 'pdf'].includes(fileType))
         throw new Error('Only DWG, DXF and PDF files are supported.')
-      const created = await createProjectDrawing({
+      const created = createdDrawingId ? { drawingId: createdDrawingId } : await createProjectDrawing({
         drawingNumber: String(form.get('drawingNumber') ?? '').trim(),
         title: String(form.get('title') ?? '').trim(),
         description: String(form.get('description') ?? '').trim() || undefined,
@@ -546,10 +548,11 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
         fileName: file.name,
         fileSize: file.size,
       })
-      await uploadProjectDrawing(created.drawingId, file.name, file.size)
+      setCreatedDrawingId(created.drawingId)
+      await uploadProjectDrawing(created.drawingId, file)
       navigate(`/projects/${projectId}/drawings`)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to create drawing.')
+      setError(reason instanceof Error ? reason.message : 'Unable to create drawing or upload its file.')
     } finally {
       setLoading(false)
     }
@@ -560,12 +563,13 @@ function DrawingsPage({ projectId, newDrawing = false }: { projectId: string; ne
       <AppShell projectId={projectId} active="drawings">
         <div className="page-heading"><div><span className="breadcrumb">Drawing register / New</span><h1>Create drawing</h1></div><button className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings`)}>Cancel</button></div>
         {error && <div className="form-alert error-alert">{error}</div>}
+        {createdDrawingId && <div className="form-alert">The drawing record was saved. Retry the upload or open the record to upload it later. Metadata edits on this form will not be saved.</div>}
         <form className="drawing-form panel-card" onSubmit={submitNewDrawing}>
           <div className="form-section"><h2>Drawing identity</h2><p>Structured fields remain searchable across the project register.</p>
             <div className="form-grid"><label className="field"><span>Drawing number *</span><input name="drawingNumber" required placeholder="DH001-A-01-01-PLAN-001" /></label><label className="field"><span>Title *</span><input name="title" required placeholder="Ground Floor Architectural Plan" /></label><label className="field"><span>Revision</span><input name="revision" placeholder="R0" /></label><label className="field"><span>Drawing date</span><input name="drawingDate" type="date" /></label></div>
           </div>
           <div className="form-section"><h2>Location & metadata</h2><div className="form-grid"><label className="field"><span>Building / block</span><input name="buildingBlock" placeholder="Tower A / Block 1" /></label><label className="field"><span>Level / floor</span><input name="level" placeholder="Ground Floor" /></label><label className="field full"><span>Description</span><input name="description" placeholder="Drawing description" /></label><label className="field full"><span>Drawing file *</span><input name="drawingFile" type="file" required accept=".dwg,.dxf,.pdf" /></label></div></div>
-          <div className="form-actions"><button type="submit" className="button primary" disabled={loading}>{loading ? 'Creating…' : 'Create drawing'}<Icon name="arrow" /></button></div>
+          <div className="form-actions">{createdDrawingId && <button type="button" className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings/${createdDrawingId}`)}>Open drawing</button>}<button type="submit" className="button primary" disabled={loading}>{loading ? 'Saving…' : createdDrawingId ? 'Retry upload' : 'Create drawing'}<Icon name="arrow" /></button></div>
         </form>
       </AppShell>
     )
@@ -648,9 +652,24 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
     setError('')
     try {
       const result = await downloadProjectDrawing(drawingId)
-      window.open(result.downloadUrl, '_blank', 'noopener,noreferrer')
+      const link = document.createElement('a')
+      link.href = result.downloadUrl
+      link.click()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to download drawing.')
+    }
+  }
+
+  async function uploadDrawing(file: File) {
+    setSaving(true)
+    setError('')
+    try {
+      await uploadProjectDrawing(drawingId, file)
+      setDrawing(await getProjectDrawing(drawingId))
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to upload drawing.')
+    } finally {
+      setSaving(false)
     }
   }
   return (
@@ -659,7 +678,7 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
       {error && <div className="form-alert error-alert">{error}</div>}
       {!loading && drawing && (
         <>
-          <div className="page-heading detail-heading"><div><span className="breadcrumb">Drawing register / {drawing.drawingNumber}</span><h1>{drawing.drawingNumber}</h1><p>{drawing.title}</p></div><div className="detail-actions"><button className="button ghost" onClick={() => void downloadDrawing()}><Icon name="file" /> Download</button><button className="button ghost" onClick={() => setEditing(!editing)}>Edit metadata</button><button className="button primary" disabled={saving} onClick={() => void removeDrawing()}>Delete drawing</button></div></div>
+          <div className="page-heading detail-heading"><div><span className="breadcrumb">Drawing register / {drawing.drawingNumber}</span><h1>{drawing.drawingNumber}</h1><p>{drawing.title}</p></div><div className="detail-actions"><button className="button ghost" onClick={() => void downloadDrawing()}><Icon name="file" /> Download</button><label className="button ghost">Upload file<input type="file" accept=".dwg,.dxf,.pdf" disabled={saving} style={{ display: 'none' }} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadDrawing(file) }} /></label><button className="button ghost" onClick={() => setEditing(!editing)}>Edit metadata</button><button className="button primary" disabled={saving} onClick={() => void removeDrawing()}>Delete drawing</button></div></div>
           {editing && (
             <form className="drawing-form panel-card" onSubmit={saveDrawing}>
               <div className="form-section"><h2>Edit drawing metadata</h2><div className="form-grid">
@@ -676,7 +695,7 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
             </form>
           )}
           {!editing && <div className="detail-grid">
-            <section className="drawing-preview panel-card"><div className="preview-toolbar"><span>Sheet preview</span><div><button>−</button><strong>82%</strong><button>+</button></div></div><div className="pdf-preview"><div className="paper"><div className="paper-grid" /><svg viewBox="0 0 500 330" fill="none"><path d="M55 50h390v230H55zM55 50l80 70h230l80-70M55 280l80-160M445 280l-80-160M135 120v160M365 120v160M135 200h230M250 120v160" /><circle cx="250" cy="200" r="38" /></svg><div className="paper-title"><strong>{drawing.drawingNumber}</strong><span>REVISION {drawing.revision ?? '—'}</span></div></div></div></section>
+            <DrawingPreview key={`${drawing.drawingId}:${drawing.drawingFilePath ?? ''}:${drawing.fileName ?? ''}:${drawing.fileType ?? ''}`} drawing={drawing} />
             <aside className="detail-sidebar">
               <section className="panel-card"><div className="panel-title"><h2>Drawing record</h2></div><div className="revision-meta"><div><span>Revision</span><strong>{drawing.revision ?? '—'}</strong></div><div><span>Drawing date</span><strong>{drawing.drawingDate ?? '—'}</strong></div><div><span>File type</span><strong>{drawing.fileType ?? '—'}</strong></div></div></section>
               <section className="panel-card"><div className="panel-title"><h2>Metadata</h2></div><dl className="metadata-list"><div><dt>Level</dt><dd>{drawing.level ?? '—'}</dd></div><div><dt>Floor level</dt><dd>{drawing.floorLevel ?? '—'}</dd></div><div><dt>Tower</dt><dd>{drawing.tower ?? '—'}</dd></div><div><dt>File name</dt><dd>{drawing.fileName ?? '—'}</dd></div><div><dt>File size</dt><dd>{drawing.fileSize ? `${Math.round(drawing.fileSize / 1024)} KB` : '—'}</dd></div></dl></section>

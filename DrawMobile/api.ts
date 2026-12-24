@@ -174,7 +174,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
       ...(inMemoryAccessToken ? { Authorization: `Bearer ${inMemoryAccessToken}` } : {}),
       ...init?.headers,
     },
@@ -287,26 +287,13 @@ export function downloadProjectDrawing(drawingId: string) {
   return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`);
 }
 
-export function uploadProjectDrawing(drawingId: string, fileName: string, fileSize?: number) {
-  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload`, {
+export async function uploadProjectDrawing(drawingId: string, fileName: string, uri: string) {
+  const fileResponse = await fetch(uri);
+  if (!fileResponse.ok) throw new Error('Unable to read the selected drawing file.');
+  const file = await fileResponse.blob();
+  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(fileName)}`, {
     method: 'POST',
-    body: JSON.stringify({ fileName, fileSize }),
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
   });
-}
-
-export function getProject(projectId: string) {
-  return request<Project>(`/v1/projects/${projectId}`);
-}
-
-export function getDashboard(projectId: string) {
-  return request<Dashboard>(`/v1/projects/${projectId}/dashboard`);
-}
-
-export function getDrawings(projectId: string, query = '') {
-  const params = query ? `?q=${encodeURIComponent(query)}&pageSize=100` : '?pageSize=100';
-  return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings${params}`);
-}
-
-export function getDrawing(projectId: string, drawingId: string) {
-  return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`);
 }

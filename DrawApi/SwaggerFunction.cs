@@ -81,37 +81,12 @@ public sealed class SwaggerFunction
                 }
               }
             },
-            "/v1/auth/register-project": { "post": { "summary": "Register a project and initial administrator", "security": [], "responses": { "201": { "description": "Project registered" }, "400": { "description": "Validation error" } } } },
-            "/v1/auth/verify-email": { "post": { "summary": "Verify email", "security": [], "responses": { "200": { "description": "Verified" } } } },
-            "/v1/auth/verify-phone": { "post": { "summary": "Verify phone", "security": [], "responses": { "200": { "description": "Verified" } } } },
-            "/v1/auth/login": { "post": { "summary": "Login", "security": [], "responses": { "200": { "description": "Authenticated" }, "401": { "description": "Unauthenticated" } } } },
-            "/v1/auth/refresh": { "post": { "summary": "Refresh access token", "security": [], "responses": { "200": { "description": "Token refreshed" } } } },
             "/v1/auth/logout": { "post": { "summary": "Logout", "security": [], "responses": { "200": { "description": "Logged out" } } } },
-            "/v1/auth/forgot-password": { "post": { "summary": "Request password reset", "security": [], "responses": { "200": { "description": "Reset requested" } } } },
-            "/v1/auth/reset-password": { "post": { "summary": "Reset password", "security": [], "responses": { "200": { "description": "Password reset" } } } },
-            "/v1/auth/me": { "get": { "summary": "Current user", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Current user" } } } },
             "/v1/projects": {
               "get": { "summary": "List projects", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Project list" } } }
             },
-            "/v1/projects/{projectId}": {
-              "get": { "summary": "Get project", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Project" }, "404": { "description": "Hidden or missing project" } } },
-              "put": { "summary": "Update project", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Updated" } } }
-            },
-            "/v1/projects/{projectId}/drawings": {
-              "get": { "summary": "Search drawings", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Drawing list" } } },
-              "post": { "summary": "Create drawing", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Drawing created" }, "409": { "description": "Duplicate drawing number" } } }
-            },
-            "/v1/projects/{projectId}/drawings/{drawingId}": {
-              "get": { "summary": "Get drawing", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Drawing" }, "404": { "description": "Hidden or missing drawing" } } },
-              "put": { "summary": "Update drawing", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Drawing updated" } } }
-            },
-            "/v1/projects/{projectId}/files/upload-session": { "post": { "summary": "Create upload session", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Upload session created" } } } },
-            "/v1/projects/{projectId}/dashboard": { "get": { "summary": "Project dashboard", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Dashboard metrics" } } } },
             "/auth/register": { "post": { "summary": "Register project user", "security": [], "responses": { "201": { "description": "User registered" } } } },
             "/auth/login": { "post": { "summary": "Login with email and password", "security": [], "responses": { "200": { "description": "Authenticated" }, "401": { "description": "Invalid credentials" } } } },
-            "/auth/forgot-password": { "post": { "summary": "Request password reset", "security": [], "responses": { "200": { "description": "Reset requested" } } } },
-            "/auth/reset-password": { "post": { "summary": "Reset password", "security": [], "responses": { "200": { "description": "Password reset" } } } },
-            "/auth/me": { "get": { "summary": "Current user and project", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Current user" } } } },
             "/projects": { "post": { "summary": "Create project", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Project created" } } } },
             "/projects/current": { "get": { "summary": "Current project", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Current project" } } } },
             "/dashboard": { "get": { "summary": "Project-specific dashboard", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Dashboard" } } } },
@@ -146,8 +121,9 @@ public sealed class SwaggerFunction
               "put": { "summary": "Update project drawing", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Drawing updated" } } },
               "delete": { "summary": "Delete project drawing", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Drawing deleted" } } }
             },
-            "/drawings/{drawingId}/upload": { "post": { "summary": "Validate drawing upload", "security": [{ "bearerAuth": [] }], "responses": { "202": { "description": "Upload accepted" } } } },
-            "/drawings/{drawingId}/download": { "get": { "summary": "Get drawing download URL", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Download URL" } } } }
+            "/drawings/{drawingId}/upload": { "post": { "summary": "Upload drawing bytes (local development only)", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "drawingId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "name": "fileName", "in": "query", "required": true, "schema": { "type": "string" } }], "requestBody": { "required": true, "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } }, "responses": { "200": { "description": "File stored locally" }, "503": { "description": "Development storage unavailable" } } } },
+            "/drawings/{drawingId}/download": { "get": { "summary": "Get a temporary development download URL", "security": [{ "bearerAuth": [] }], "parameters": [{ "name": "drawingId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Temporary download URL" }, "404": { "description": "Drawing or local file not found" }, "503": { "description": "Development storage unavailable" } } } },
+            "/drawings/file/{ticketId}": { "get": { "summary": "Download a development file with a temporary ticket", "security": [], "parameters": [{ "name": "ticketId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }], "responses": { "200": { "description": "Drawing file", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "description": "Ticket or file unavailable" } } } }
           }
         }
         """;

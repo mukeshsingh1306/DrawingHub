@@ -65,33 +65,6 @@ public sealed class DashboardFunctions
         });
     }
 
-    [Function("GetProjectDashboard")]
-    public async Task<HttpResponseData> GetDashboard(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "v1/projects/{projectId:guid}/dashboard")] HttpRequestData request,
-        Guid projectId)
-    {
-        await using var connection = ApiHelpers.Connection();
-        await connection.OpenAsync();
-
-        await using var totals = connection.CreateCommand();
-        totals.CommandText = """
-            SELECT COUNT(*)
-            FROM dbo.Drawings
-            WHERE ProjectId=@ProjectId;
-            """;
-        totals.Parameters.AddWithValue("@ProjectId", projectId);
-        var totalDrawings = Convert.ToInt32(await totals.ExecuteScalarAsync());
-        var dashboard = new
-        {
-            projectId,
-            totalDrawings,
-            recentUploads = Array.Empty<object>(),
-            recentWorkflowEvents = Array.Empty<object>(),
-            pendingActions = Array.Empty<object>()
-        };
-        return await ApiHelpers.Json(request, HttpStatusCode.OK, dashboard);
-    }
-
     private static async Task<object[]> GetDrawingFileTypes(SqlConnection connection, Guid projectId)
     {
         await using var command = connection.CreateCommand();

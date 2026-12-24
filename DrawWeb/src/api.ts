@@ -23,7 +23,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       Accept: 'application/json',
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
@@ -52,17 +52,6 @@ export interface ProjectSummary {
   description: string | null
   status: string
   updatedAtUtc: string
-}
-
-export interface Project extends ProjectSummary {
-  addressLine1?: string
-  city?: string
-  state?: string
-  postalCode?: string
-  country?: string
-  contactPersonName: string
-  contactEmail: string
-  contactPhone: string
 }
 
 export interface Drawing {
@@ -121,16 +110,8 @@ export function getProjects() {
   return request<{ items: ProjectSummary[] }>('/v1/projects')
 }
 
-export function getProject(projectId: string) {
-  return request<Project>(`/v1/projects/${projectId}`)
-}
-
 export function getCurrentProject() {
   return request<CurrentProject>('/projects/current')
-}
-
-export function getDrawings(projectId: string) {
-  return request<{ items: Drawing[] }>(`/v1/projects/${projectId}/drawings`)
 }
 
 export function getProjectDrawings() {
@@ -193,10 +174,11 @@ export function deleteProjectDrawing(drawingId: string) {
   })
 }
 
-export function uploadProjectDrawing(drawingId: string, fileName: string, fileSize?: number) {
-  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload`, {
+export function uploadProjectDrawing(drawingId: string, file: File) {
+  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(file.name)}`, {
     method: 'POST',
-    body: JSON.stringify({ fileName, fileSize }),
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
   })
 }
 
@@ -228,51 +210,21 @@ export function registerProjectUser(payload: {
   })
 }
 
-export function downloadProjectDrawing(drawingId: string) {
-  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`)
+export function downloadProjectDrawing(drawingId: string, signal?: AbortSignal) {
+  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`, { signal })
 }
 
-export function createDrawing(projectId: string, payload: {
-  drawingNumber: string
-  title: string
-  discipline?: string
-  projectPhase?: string
-  building?: string
-  block?: string
-  scale?: string
-  sheetSize?: string
-}) {
-  return request<{ drawingId: string; projectId: string; created: boolean }>(`/v1/projects/${projectId}/drawings`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export function getDrawing(projectId: string, drawingId: string) {
-  return request<Drawing>(`/v1/projects/${projectId}/drawings/${drawingId}`)
-}
-
-export function getDashboard(projectId: string) {
-  return request<Dashboard>(`/v1/projects/${projectId}/dashboard`)
+export async function getDrawingFile(drawingId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const { downloadUrl } = await downloadProjectDrawing(drawingId, signal)
+  const response = await fetch(downloadUrl, { signal })
+  if (!response.ok)
+    throw new Error(`Unable to load drawing file (HTTP ${response.status}).`)
+  return response.arrayBuffer()
 }
 
 export function login(email: string, password: string) {
   return request<{ accessToken: string; refreshToken: string; expiresAtUtc: string; user: SignedInUser }>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
-  })
-}
-
-export function registerProject(payload: {
-  projectName: string
-  projectCode: string
-  contactPersonName: string
-  contactEmail: string
-  contactPhone: string
-  city: string
-}) {
-  return request<{ projectId: string; projectCode: string; userId: string; status: string; verificationRequired: boolean }>('/v1/auth/register-project', {
-    method: 'POST',
-    body: JSON.stringify(payload),
   })
 }

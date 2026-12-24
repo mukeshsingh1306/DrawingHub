@@ -1587,3 +1587,33 @@
     background: #0874ca;
   }
 }
+
+.drawing-preview-content {
+  position: relative;
+  height: 520px;
+  background: #eef1f6;
+}
+
+.cad-preview,
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.preview-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #eef1f6;
+  color: #667188;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .drawing-preview-content {
+    height: 360px;
+  }
+}

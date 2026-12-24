@@ -296,8 +296,9 @@ export default function App() {
         Alert.alert('Unsupported file', 'Select a DWG, DXF or PDF drawing.');
         return;
       }
-      await uploadProjectDrawing(selectedDrawing.drawingId, asset.name, asset.size);
-      Alert.alert('Upload accepted', `${asset.name} is ready for project upload.`);
+      await uploadProjectDrawing(selectedDrawing.drawingId, asset.name, asset.uri);
+      setSelectedDrawing(await getProjectDrawing(selectedDrawing.drawingId));
+      Alert.alert('Upload complete', `${asset.name} was uploaded.`);
     } catch (reason) {
       Alert.alert('Upload failed', reason instanceof Error ? reason.message : 'Unable to upload drawing.');
     }
