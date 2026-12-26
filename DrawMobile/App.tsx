@@ -86,6 +86,53 @@ function Brand({ compact = false }: { compact?: boolean }) {
   );
 }
 
+function normalizeDrawingFileType(fileType?: string | null) {
+  const normalized = fileType?.trim().replace(/^\./, '').toUpperCase();
+  return normalized === 'PDF' || normalized === 'DWG' || normalized === 'DXF' ? normalized : 'FILE';
+}
+
+function totalDrawingFileSize(drawings: Drawing[]) {
+  return drawings.reduce((total, drawing) => {
+    const size = drawing.fileSize;
+    return total + (typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : 0);
+  }, 0);
+}
+
+function formatStorageSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** unitIndex;
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)} ${units[unitIndex]}`;
+}
+
+function DrawingFileThumbnail({ fileType, compact = false }: { fileType?: string | null; compact?: boolean }) {
+  const type = normalizeDrawingFileType(fileType);
+  const accent = type === 'PDF' ? '#bd4545' : type === 'DXF' ? '#168265' : type === 'DWG' ? '#28639a' : '#66748b';
+  const background = type === 'PDF' ? '#fff1ef' : type === 'DXF' ? '#e9f6f1' : type === 'DWG' ? '#eaf3fb' : '#eff2f6';
+
+  return (
+    <View style={[styles.fileThumbnail, compact && styles.fileThumbnailCompact, { backgroundColor: background, borderColor: `${accent}33` }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={[styles.fileThumbnailArt, { borderColor: `${accent}66` }]}>
+        {type === 'PDF' ? (
+          <View style={styles.fileThumbnailPdfLines}>
+            <View style={[styles.fileThumbnailPdfLine, { backgroundColor: accent, width: 17 }]} />
+            <View style={[styles.fileThumbnailPdfLine, { backgroundColor: accent, width: 13 }]} />
+            <View style={[styles.fileThumbnailPdfLine, { backgroundColor: accent, width: 17 }]} />
+            <View style={[styles.fileThumbnailPdfLine, { backgroundColor: accent, width: 10 }]} />
+          </View>
+        ) : (
+          <View style={[styles.fileThumbnailPlan, { borderColor: `${accent}99` }]}>
+            <View style={[styles.fileThumbnailPlanWall, styles.fileThumbnailPlanWallVertical, { backgroundColor: accent }]} />
+            <View style={[styles.fileThumbnailPlanWall, styles.fileThumbnailPlanWallHorizontal, { backgroundColor: accent }]} />
+          </View>
+        )}
+      </View>
+      <Text style={[styles.fileThumbnailType, { color: accent }]}>{type}</Text>
+    </View>
+  );
+}
+
 function LoadingState({ label = 'Loading…' }: { label?: string }) {
   return (
     <View style={styles.centerState}>
@@ -115,6 +162,7 @@ export default function App() {
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [storageUsedBytes, setStorageUsedBytes] = useState(0);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [selectedDrawing, setSelectedDrawing] = useState<Drawing | null>(null);
   const [editing, setEditing] = useState(false);
@@ -164,6 +212,7 @@ export default function App() {
     try {
       const [result, register] = await Promise.all([getProjectDashboard(), getProjectDrawings()]);
       setDrawings(register.items);
+      setStorageUsedBytes(totalDrawingFileSize(register.items));
       setDashboard({
         projectId: result.projectId,
         totalDrawings: result.totalDrawings,
@@ -330,6 +379,7 @@ export default function App() {
     setFilters(emptyFilters);
     setShowFilters(false);
     setDashboard(null);
+    setStorageUsedBytes(0);
     setDrawings([]);
     setSelectedDrawing(null);
     setScreen('welcome');
@@ -503,8 +553,10 @@ export default function App() {
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.blue} />}
             >
               <View style={styles.pageHeading}>
-                <Text style={styles.eyebrow}>PROJECT OVERVIEW</Text>
-                <Text style={styles.pageTitle}>Good to see you, {user?.displayName.split(/\s+/)[0] ?? 'there'}.</Text>
+                <Text style={[styles.pageTitle, styles.dashboardPageTitle]}>Welcome, {user?.displayName.split(/\s+/)[0] ?? 'there'}.</Text>
+                <Text style={[styles.pageSubtitle, styles.dashboardPageSubtitle]} numberOfLines={1}>
+                  Drawing and storage overview for {project?.name ?? 'your project'}.
+                </Text>
               </View>
               {loading || !dashboard ? (
                 <LoadingState label="Loading project overview…" />
@@ -512,6 +564,7 @@ export default function App() {
                 <>
                   <View style={styles.metricGrid}>
                     <MetricCard label="Drawings" value={dashboard.totalDrawings} detail="Registered" />
+                    <MetricCard label="Drawing storage" value={formatStorageSize(storageUsedBytes)} detail="Across all project drawings" />
                   </View>
                   <View style={styles.sectionHeader}>
                     <Text style={styles.sectionTitle}>Recent drawings</Text>
@@ -520,11 +573,18 @@ export default function App() {
                   {recentDrawings.length === 0 ? (
                     <Text style={styles.emptyCopy}>No drawings have been registered yet.</Text>
                   ) : recentDrawings.map((drawing) => (
-                    <Pressable key={drawing.drawingId} style={styles.actionCard} onPress={() => void openDrawing(drawing, 'home')}>
-                      <View style={styles.actionIcon}><Text style={styles.actionIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
+                    <Pressable
+                      key={drawing.drawingId}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${drawing.drawingNumber}, ${drawing.title}, ${normalizeDrawingFileType(drawing.fileType)} file`}
+                      style={({ pressed }) => [styles.actionCard, pressed && styles.actionCardPressed]}
+                      onPress={() => void openDrawing(drawing, 'home')}
+                    >
+                      <DrawingFileThumbnail fileType={drawing.fileType} compact />
                       <View style={styles.actionCopy}>
                         <Text style={styles.actionTitle}>{drawing.drawingNumber}</Text>
                         <Text style={styles.actionDetail} numberOfLines={1}>{drawing.title}</Text>
+                        <Text style={styles.actionDetail} numberOfLines={1}>{drawing.fileName ?? `${normalizeDrawingFileType(drawing.fileType)} drawing`}</Text>
                       </View>
                       <Text style={styles.actionDetail}>{drawing.revision ? `Rev ${drawing.revision}` : 'Record'}</Text>
                     </Pressable>
@@ -629,8 +689,14 @@ export default function App() {
                     <Text style={styles.emptyCopy}>{drawings.length === 0 ? 'No drawings have been registered yet.' : 'Change the search or clear the filters.'}</Text>
                   </View>
                 ) : filteredDrawings.map((drawing) => (
-                  <Pressable key={drawing.drawingId} style={styles.drawingCard} onPress={() => void openDrawing(drawing)}>
-                    <View style={styles.drawingIcon}><Text style={styles.drawingIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
+                  <Pressable
+                    key={drawing.drawingId}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${drawing.drawingNumber}, ${drawing.title}, ${normalizeDrawingFileType(drawing.fileType)} file`}
+                    style={({ pressed }) => [styles.drawingCard, pressed && styles.drawingCardPressed]}
+                    onPress={() => void openDrawing(drawing)}
+                  >
+                    <DrawingFileThumbnail fileType={drawing.fileType} />
                     <View style={styles.drawingCopy}>
                       <Text style={styles.drawingNumber}>{drawing.drawingNumber}</Text>
                       <Text style={styles.drawingTitle} numberOfLines={2}>{drawing.title}</Text>
@@ -728,11 +794,17 @@ export default function App() {
                   <Text style={styles.emptyCopy}>Drawing updates appear here once drawings are registered.</Text>
                 </View>
               ) : latestUpdates.map((drawing) => (
-                <Pressable key={drawing.drawingId} style={styles.activityCard} onPress={() => void openDrawing(drawing, 'activity')}>
-                  <View style={styles.activityIcon}><Text style={styles.actionIconText}>{(drawing.fileType ?? 'DWG').slice(0, 3).toUpperCase()}</Text></View>
+                <Pressable
+                  key={drawing.drawingId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${drawing.drawingNumber}, ${drawing.title}, ${normalizeDrawingFileType(drawing.fileType)} file`}
+                  style={({ pressed }) => [styles.activityCard, pressed && styles.activityCardPressed]}
+                  onPress={() => void openDrawing(drawing, 'activity')}
+                >
+                  <DrawingFileThumbnail fileType={drawing.fileType} compact />
                   <View style={styles.activityCopy}>
                     <Text style={styles.activityTitle}>{drawing.drawingNumber} · {drawing.title}</Text>
-                    <Text style={styles.activityDetail} numberOfLines={1}>{[drawing.revision && `Rev ${drawing.revision}`, drawing.fileName].filter(Boolean).join(' · ')}</Text>
+                    <Text style={styles.activityDetail} numberOfLines={1}>{[drawing.revision && `Rev ${drawing.revision}`, drawing.fileName ?? `${normalizeDrawingFileType(drawing.fileType)} drawing`].filter(Boolean).join(' · ')}</Text>
                     <Text style={styles.activityDetail}>{drawing.updatedAt ? `Updated ${drawing.updatedAt.slice(0, 16).replace('T', ' ')} UTC` : 'Update time not recorded'}</Text>
                   </View>
                   <Text style={styles.rowArrow}>›</Text>
@@ -781,11 +853,11 @@ export default function App() {
   );
 }
 
-function MetricCard({ label, value, detail, accent = false }: { label: string; value: number; detail: string; accent?: boolean }) {
+function MetricCard({ label, value, detail, accent = false }: { label: string; value: number | string; detail: string; accent?: boolean }) {
   return (
     <View style={[styles.metricCard, accent && styles.metricCardAccent]}>
       <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{String(value).padStart(2, '0')}</Text>
+      <Text style={styles.metricValue}>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</Text>
       <Text style={styles.metricDetail}>{detail}</Text>
     </View>
   );
@@ -1212,6 +1284,8 @@ const styles = StyleSheet.create({
   pageHeadingCompact: { paddingHorizontal: 14, paddingTop: 16, paddingBottom: 10 },
   pageTitle: { marginTop: 6, color: colors.navy, fontSize: 28, lineHeight: 32, letterSpacing: -1.2, fontWeight: '800' },
   pageSubtitle: { marginTop: 5, color: colors.muted, fontSize: 13 },
+  dashboardPageTitle: { marginTop: 0, fontSize: 30, lineHeight: 36, letterSpacing: -0.8 },
+  dashboardPageSubtitle: { marginTop: 4, fontSize: 14, lineHeight: 20, fontWeight: '500' },
   centerState: { minHeight: 180, alignItems: 'center', justifyContent: 'center' },
   centerCopy: { marginTop: 10, color: '#929bab', fontSize: 12 },
   errorState: {
@@ -1254,6 +1328,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 10,
   },
+  actionCardPressed: { opacity: 0.88, borderColor: '#b8c8ec', backgroundColor: '#f8faff' },
   actionIcon: { width: 38, height: 38, borderRadius: 9, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
   actionIconAmber: { backgroundColor: '#fff4dc' },
   actionIconText: { color: colors.blue, fontSize: 11, fontWeight: '900' },
@@ -1315,15 +1390,32 @@ const styles = StyleSheet.create({
   filterChipTextActive: { color: colors.blue },
   drawingList: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 20 },
   drawingCard: {
-    minHeight: 118,
-    marginBottom: 8,
-    borderRadius: 10,
+    minHeight: 108,
+    marginBottom: 10,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: colors.line,
+    borderColor: '#e4e9f2',
     backgroundColor: '#fff',
     flexDirection: 'row',
+    alignItems: 'center',
     padding: 10,
+    shadowColor: '#233252',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.045,
+    shadowRadius: 8,
+    elevation: 1,
   },
+  drawingCardPressed: { opacity: 0.88, borderColor: '#b8c8ec', backgroundColor: '#f8faff', transform: [{ scale: 0.99 }] },
+  fileThumbnail: { width: 50, height: 60, flexShrink: 0, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  fileThumbnailCompact: { width: 46, height: 54, marginRight: 0 },
+  fileThumbnailArt: { width: 30, height: 36, borderWidth: 1, borderRadius: 3, backgroundColor: '#fff', overflow: 'hidden', justifyContent: 'center' },
+  fileThumbnailPdfLines: { gap: 4, paddingHorizontal: 4 },
+  fileThumbnailPdfLine: { height: 2, borderRadius: 1, opacity: 0.55 },
+  fileThumbnailPlan: { flex: 1, margin: 4, borderWidth: 1, backgroundColor: '#f8fbff', position: 'relative' },
+  fileThumbnailPlanWall: { position: 'absolute', opacity: 0.62 },
+  fileThumbnailPlanWallVertical: { width: 1, height: '100%', left: '46%' },
+  fileThumbnailPlanWallHorizontal: { height: 1, width: '100%', top: '52%' },
+  fileThumbnailType: { marginTop: 2, fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
   drawingIcon: { width: 38, height: 38, borderRadius: 9, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
   drawingIconText: { color: colors.blue, fontSize: 10, fontWeight: '900' },
   drawingCopy: { flex: 1, minWidth: 0, marginLeft: 9 },
@@ -1406,7 +1498,8 @@ const styles = StyleSheet.create({
   historyRow: { minHeight: 48, borderTopWidth: 1, borderTopColor: '#edf0f5', justifyContent: 'center' },
   historyAction: { color: colors.ink, fontSize: 11, fontWeight: '800' },
   historyStatus: { marginTop: 3, color: colors.muted, fontSize: 9 },
-  activityCard: { minHeight: 76, marginBottom: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', padding: 10 },
+  activityCard: { minHeight: 82, marginBottom: 9, borderRadius: 13, borderWidth: 1, borderColor: '#e4e9f2', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', padding: 10, shadowColor: '#233252', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.045, shadowRadius: 8, elevation: 1 },
+  activityCardPressed: { opacity: 0.88, borderColor: '#b8c8ec', backgroundColor: '#f8faff' },
   activityIcon: { width: 38, height: 38, borderRadius: 9, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },
   activityCopy: { flex: 1, marginLeft: 10 },
   activityTitle: { color: colors.ink, fontSize: 12, fontWeight: '800' },

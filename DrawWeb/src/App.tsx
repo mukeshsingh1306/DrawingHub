@@ -119,6 +119,36 @@ function StatusPill({ status }: { status: string }) {
   return <span className={`status-pill ${key}`}><span className="status-dot" />{status}</span>
 }
 
+function drawingFileType(fileType?: string | null) {
+  const normalized = fileType?.trim().replace(/^\./, '').toUpperCase()
+  return normalized === 'PDF' || normalized === 'DWG' || normalized === 'DXF' ? normalized : 'FILE'
+}
+
+function totalDrawingFileSize(drawings: Drawing[]) {
+  return drawings.reduce((total, drawing) => {
+    const size = drawing.fileSize
+    return total + (typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : 0)
+  }, 0)
+}
+
+function formatStorageSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const value = bytes / 1024 ** unitIndex
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)} ${units[unitIndex]}`
+}
+
+function DrawingFileThumbnail({ fileType }: { fileType?: string | null }) {
+  const type = drawingFileType(fileType)
+  return (
+    <span className={`drawing-thumbnail drawing-thumbnail-${type.toLowerCase()}`} aria-hidden="true">
+      <span className="drawing-thumbnail-art"><span /></span>
+      <span className="drawing-thumbnail-type">{type}</span>
+    </span>
+  )
+}
+
 function Brand({ light = false }: { light?: boolean }) {
   return (
     <img
@@ -528,6 +558,7 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
   const { projectId } = project
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
   const [recentDrawings, setRecentDrawings] = useState<Drawing[]>([])
+  const [storageUsedBytes, setStorageUsedBytes] = useState(0)
   const firstName = user.displayName.split(/\s+/)[0] || 'there'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -535,6 +566,7 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
     Promise.all([getProjectDashboard(), getProjectDrawings()])
       .then(([dashboardData, drawingsData]) => {
         setRecentDrawings(drawingsData.items.slice(0, 4))
+        setStorageUsedBytes(totalDrawingFileSize(drawingsData.items))
         setDashboard({
           projectId: dashboardData.projectId,
           totalDrawings: dashboardData.totalDrawings,
@@ -546,6 +578,7 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
   }, [projectId])
   const metrics = dashboard ? [
     ['layers', 'Total drawings', dashboard.totalDrawings, 'Registered in this project'],
+    ['file', 'Drawing storage', formatStorageSize(storageUsedBytes), 'Across all project drawings'],
   ] : []
   return (
     <>
@@ -554,21 +587,24 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
       {!loading && dashboard && project && (
         <>
           <div className="page-heading dashboard-heading">
-            <div><span className="breadcrumb">Projects / {project.projectCode}</span><h1>Good morning, {firstName}.</h1><p>Here’s what’s happening across {project.name}.</p></div>
+            <div className="dashboard-welcome">
+              <h1>Welcome, {firstName}.</h1>
+              <p className="dashboard-subtitle" title={`Drawing and storage overview for ${project.name}.`}>Drawing and storage overview for {project.name}.</p>
+            </div>
             <div className="quick-actions">
               <button className="button primary" onClick={() => navigate(`/projects/${projectId}/drawings/new`)}><Icon name="plus" /> Add drawing</button>
             </div>
           </div>
-          <div className="metric-grid">{metrics.map(([icon, label, value, caption]) => <article className="metric-card" key={label as string}><div className="metric-icon"><Icon name={icon as IconName} /></div><div><small>{label}</small><strong>{String(value).padStart(2, '0')}</strong><span>{caption}</span></div></article>)}</div>
+          <div className="metric-grid">{metrics.map(([icon, label, value, caption]) => <article className="metric-card" key={label as string}><div className="metric-icon"><Icon name={icon as IconName} /></div><div><small>{label}</small><strong>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</strong><span>{caption}</span></div></article>)}</div>
           <div className="dashboard-grid">
             <section className="panel-card register-panel">
               <div className="panel-title"><div><span className="section-kicker">DRAWING REGISTER</span><h2>Recent drawings</h2></div><button className="text-button" onClick={() => navigate(`/projects/${projectId}/drawings`)}>View register <Icon name="arrow" size={15} /></button></div>
               <div className="activity-table">
                 {recentDrawings.length ? recentDrawings.map((drawing) => (
-                  <button className="activity-row" key={drawing.drawingId} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}>
-                    <span className="file-icon"><Icon name="file" /></span>
-                    <div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small></div>
-                    <StatusPill status={drawing.fileType ?? 'No file'} />
+                  <button className="activity-row dashboard-drawing-row" key={drawing.drawingId} aria-label={`Open ${drawing.drawingNumber}, ${drawing.title}, ${drawingFileType(drawing.fileType)} file`} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}>
+                    <DrawingFileThumbnail fileType={drawing.fileType} />
+                    <div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small><small className="dashboard-file-name">{drawing.fileName ?? `${drawingFileType(drawing.fileType)} drawing`}</small></div>
+                    <StatusPill status={drawingFileType(drawing.fileType)} />
                     <small className="activity-time">{drawing.revision ? `Rev ${drawing.revision}` : 'Drawing record'}</small>
                   </button>
                 )) : <p className="empty-copy">No drawings have been registered yet.</p>}
@@ -697,7 +733,33 @@ function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQ
       {loading && <div className="loading-panel">Loading drawing register…</div>}
       {error && <div className="form-alert error-alert">{error}</div>}
       {!loading && !error && !invalidRange && (
-        filtered.length ? <div className="drawing-table panel-card"><div className="drawing-table-head"><span>Drawing</span><span>Metadata</span><span>Revision</span><span>File type</span><span /></div>{filtered.map((drawing) => <button className="drawing-row" key={drawing.drawingId} onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}><div className="drawing-name"><span className="drawing-icon"><Icon name="file" /></span><div><strong>{drawing.drawingNumber}</strong><small>{drawing.title}</small></div></div><div><strong>{drawing.level ?? '—'} level</strong><small>{drawing.tower ?? '—'} · {drawing.floorLevel ?? '—'}</small></div><div><strong>{drawing.revision ?? 'No revision'}</strong><small>Current</small></div><div><StatusPill status={drawing.fileType ?? 'Draft'} /></div><Icon name="arrow" size={17} /></button>)}</div> : <div className="empty-state"><Icon name="search" size={28} /><h2>No drawings found</h2><p>Adjust the filters or add a new drawing.</p><button className="button primary" onClick={clearSearch}>Clear search</button></div>
+        filtered.length ? <div className="drawing-table panel-card">
+          <div className="drawing-table-head"><span>Drawing</span><span>Location</span><span>Revision</span><span>File</span><span /></div>
+          {filtered.map((drawing) => {
+            const fileType = drawingFileType(drawing.fileType)
+            return (
+              <button
+                className="drawing-row"
+                key={drawing.drawingId}
+                aria-label={`Open ${drawing.drawingNumber}, ${drawing.title}, ${fileType} file`}
+                onClick={() => navigate(`/projects/${projectId}/drawings/${drawing.drawingId}`)}
+              >
+                <div className="drawing-name">
+                  <DrawingFileThumbnail fileType={drawing.fileType} />
+                  <div>
+                    <strong>{drawing.drawingNumber}</strong>
+                    <small>{drawing.title}</small>
+                    <small className="drawing-file-name">{drawing.fileName ?? `${fileType} drawing`}</small>
+                  </div>
+                </div>
+                <div><strong>{drawing.level ?? '—'} level</strong><small>{[drawing.tower, drawing.floorLevel].filter(Boolean).join(' · ') || 'Location not set'}</small></div>
+                <div><strong>{drawing.revision ?? 'No revision'}</strong><small>Current revision</small></div>
+                <div><StatusPill status={fileType} /></div>
+                <span className="drawing-row-arrow" aria-hidden="true"><Icon name="arrow" size={17} /></span>
+              </button>
+            )
+          })}
+        </div> : <div className="empty-state"><Icon name="search" size={28} /><h2>No drawings found</h2><p>Adjust the filters or add a drawing to this register.</p><button className="button primary" onClick={clearSearch}>Clear search</button></div>
       )}
     </>
   )
@@ -837,13 +899,13 @@ function ActivityPage({ project }: { project: CurrentProject }) {
         <button className="button primary" onClick={() => navigate(`/projects/${project.projectId}/drawings/new`)}>Add drawing</button>
       </div>}
       {drawings.map(drawing => (
-        <button key={drawing.drawingId} className="activity-row update-row" onClick={() => navigate(`/projects/${project.projectId}/drawings/${drawing.drawingId}`)}>
-          <span className="file-icon"><Icon name="file" /></span>
+        <button key={drawing.drawingId} className="activity-row update-row drawing-update-row" aria-label={`Open ${drawing.drawingNumber}, ${drawing.title}, ${drawingFileType(drawing.fileType)} file`} onClick={() => navigate(`/projects/${project.projectId}/drawings/${drawing.drawingId}`)}>
+          <DrawingFileThumbnail fileType={drawing.fileType} />
           <span><strong>{drawing.drawingNumber} · {drawing.title}</strong>
-            <small>{drawing.revision && `Rev ${drawing.revision} · `}{drawing.fileName}</small>
+            <small>{drawing.revision && `Rev ${drawing.revision} · `}{drawing.fileName ?? `${drawingFileType(drawing.fileType)} drawing`}</small>
             <small>{drawing.updatedAt ? `Updated ${drawing.updatedAt.slice(0, 16).replace('T', ' ')} UTC` : 'Update time not recorded'}</small>
           </span>
-          <Icon name="arrow" size={17} />
+          <span className="drawing-row-arrow" aria-hidden="true"><Icon name="arrow" size={17} /></span>
         </button>
       ))}
     </section>}
