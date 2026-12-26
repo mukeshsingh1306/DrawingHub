@@ -11,6 +11,7 @@ namespace DrawApi;
 
 public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunctions> logger)
 {
+    private const long MaxDrawingFileSize = 50 * 1024 * 1024;
     private static readonly ConcurrentDictionary<Guid, DownloadTicket> Tickets = new();
 
     [Function("UploadProjectDrawing")]
@@ -36,6 +37,9 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
         if (!request.Headers.TryGetValues("Content-Type", out var contentTypes) ||
             !contentTypes.Any(value => value.StartsWith("application/octet-stream", StringComparison.OrdinalIgnoreCase)))
             return await ApiHelpers.Problem(request, HttpStatusCode.UnsupportedMediaType, "INVALID_CONTENT_TYPE", "Send the drawing file as application/octet-stream.");
+        if (request.Headers.TryGetValues("Content-Length", out var contentLengths) &&
+            contentLengths.Any(value => long.TryParse(value, out var contentLength) && contentLength > MaxDrawingFileSize))
+            return await ApiHelpers.Problem(request, HttpStatusCode.RequestEntityTooLarge, "FILE_TOO_LARGE", "Drawing files must be 50 MB or smaller.");
 
         var projectId = ApiHelpers.GetProjectId(request);
         await using var connection = ApiHelpers.Connection();
@@ -52,6 +56,11 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
         {
             await storage.DeleteAsync(projectId, drawingId, uploaded.StoragePath, cancellationToken);
             return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "EMPTY_FILE", "Select a non-empty drawing file.");
+        }
+        if (uploaded.Length > MaxDrawingFileSize)
+        {
+            await storage.DeleteAsync(projectId, drawingId, uploaded.StoragePath, cancellationToken);
+            return await ApiHelpers.Problem(request, HttpStatusCode.RequestEntityTooLarge, "FILE_TOO_LARGE", "Drawing files must be 50 MB or smaller.");
         }
 
         var storagePath = uploaded.StoragePath;

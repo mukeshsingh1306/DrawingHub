@@ -167,6 +167,8 @@ export function deleteProjectDrawing(drawingId: string) {
 }
 
 export function uploadProjectDrawing(drawingId: string, file: File) {
+  if (file.size > 50 * 1024 * 1024)
+    throw new Error('FILE_TOO_LARGE: Drawing files must be 50 MB or smaller.')
   return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(file.name)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },

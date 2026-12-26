@@ -336,6 +336,8 @@ export async function uploadProjectDrawing(drawingId: string, fileName: string, 
   const fileResponse = await fetch(uri);
   if (!fileResponse.ok) throw new Error('Unable to read the selected drawing file.');
   const file = await fileResponse.blob();
+  if (file.size > 50 * 1024 * 1024)
+    throw new Error('Drawing files must be 50 MB or smaller.');
   return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(fileName)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },

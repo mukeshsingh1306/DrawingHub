@@ -46,6 +46,10 @@ Function App's filesystem. The API uses `DrawingStorageConnectionString` when se
 otherwise the existing `AzureWebJobsStorage` connection string. No SQL schema change
 is needed. Redeploy both the API and web app after updating this version.
 
+Drawing uploads are limited to **50 MB (52,428,800 bytes)** per file. The API
+rejects larger files with `413 FILE_TOO_LARGE`; the web and mobile clients perform
+the same check before uploading.
+
 - Set these values under the Function App's **Settings > Environment variables**,
   not in source control. Local settings are not deployed.
 - The connection must be an account-key storage connection string with permission

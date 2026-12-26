@@ -74,6 +74,19 @@ describe('DrawingHub API client', () => {
     )
   })
 
+  it('rejects drawing files larger than 50 MB in the browser', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
+    const file = new File([], 'large.dwg')
+    Object.defineProperty(file, 'size', { value: 50 * 1024 * 1024 + 1 })
+
+    expect(() => uploadProjectDrawing('drawing-id', file)).toThrow(
+      'FILE_TOO_LARGE: Drawing files must be 50 MB or smaller.',
+    )
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('loads preview bytes through the authenticated API without requiring Blob CORS', async () => {
     const bytes = new Uint8Array([37, 80, 68, 70]).buffer
     const fetchMock = vi.fn()
