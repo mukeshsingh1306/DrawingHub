@@ -45,13 +45,18 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
         await using var connection = ApiHelpers.Connection();
         await connection.OpenAsync(cancellationToken);
         await using var verify = connection.CreateCommand();
-        verify.CommandText = "SELECT 1 FROM dbo.Drawings WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;";
+        verify.CommandText = """
+            SELECT p.Name
+            FROM dbo.Drawings d
+            INNER JOIN dbo.Projects p ON p.ProjectId=d.ProjectId
+            WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId;
+            """;
         verify.Parameters.AddWithValue("@ProjectId", projectId);
         verify.Parameters.AddWithValue("@DrawingId", drawingId);
-        if (await verify.ExecuteScalarAsync(cancellationToken) is null)
+        if (await verify.ExecuteScalarAsync(cancellationToken) is not string projectName)
             return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
 
-        var uploaded = await storage.UploadAsync(projectId, drawingId, request.Body, cancellationToken);
+        var uploaded = await storage.UploadAsync(projectId, drawingId, projectName, request.Body, cancellationToken);
         if (uploaded.Length == 0)
         {
             await storage.DeleteAsync(projectId, drawingId, uploaded.StoragePath, cancellationToken);

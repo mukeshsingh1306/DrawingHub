@@ -12,6 +12,7 @@ export interface SignedInUser {
   displayName: string;
   email: string;
   isActive: boolean;
+  projectId: string | null;
 }
 
 export interface LoginResponse {
@@ -217,6 +218,51 @@ export async function login(email: string, password: string): Promise<LoginRespo
   return result;
 }
 
+export async function loginWithGoogle(idToken: string): Promise<LoginResponse> {
+  const result = await request<LoginResponse>('/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  });
+  inMemoryAccessToken = result.accessToken;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, result.accessToken),
+    setSecure(REFRESH_TOKEN_KEY, result.refreshToken),
+    setSecure(USER_KEY, JSON.stringify(result.user)),
+  ]);
+  return result;
+}
+
+export async function registerAccount(payload: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<SignedInUser> {
+  const result = await request<{
+    userId: string;
+    projectId: string | null;
+    name: string;
+    email: string;
+    accessToken: string;
+  }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  const user: SignedInUser = {
+    userId: result.userId,
+    displayName: result.name,
+    email: result.email,
+    isActive: true,
+    projectId: result.projectId,
+  };
+  inMemoryAccessToken = result.accessToken;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, result.accessToken),
+    setSecure(REFRESH_TOKEN_KEY, null),
+    setSecure(USER_KEY, JSON.stringify(user)),
+  ]);
+  return user;
+}
+
 export interface ProjectRegistration {
   name: string;
   projectCode?: string;
@@ -254,6 +300,7 @@ export async function registerProject(payload: ProjectRegistration): Promise<Sig
     displayName: payload.contactPersonName,
     email: payload.contactEmail,
     isActive: true,
+    projectId: project.projectId,
   };
   inMemoryAccessToken = result.accessToken;
   await Promise.all([
@@ -261,6 +308,31 @@ export async function registerProject(payload: ProjectRegistration): Promise<Sig
     setSecure(USER_KEY, JSON.stringify(user)),
   ]);
   return user;
+}
+
+export async function setupAccountProject(payload: {
+  name: string;
+  projectCode?: string;
+  city?: string;
+  contactPersonName: string;
+  contactEmail: string;
+  contactPhone?: string;
+}) {
+  const result = await request<{
+    projectId: string;
+    accessToken: string;
+    user: SignedInUser;
+  }>('/auth/setup-project', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  inMemoryAccessToken = result.accessToken;
+  await Promise.all([
+    setSecure(ACCESS_TOKEN_KEY, result.accessToken),
+    setSecure(PROJECT_KEY, result.projectId),
+    setSecure(USER_KEY, JSON.stringify(result.user)),
+  ]);
+  return result;
 }
 
 export async function logout() {

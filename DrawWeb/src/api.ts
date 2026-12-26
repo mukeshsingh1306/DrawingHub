@@ -90,7 +90,7 @@ export interface SignedInUser {
   displayName: string
   email: string
   isActive: boolean
-  projectId: string
+  projectId: string | null
 }
 
 export interface CurrentProject {
@@ -192,13 +192,47 @@ export function createProject(payload: {
 }
 
 export function registerProjectUser(payload: {
-  projectId: string
+  projectId?: string
   name: string
   email: string
   phoneNumber?: string
   password: string
 }) {
-  return request<{ userId: string; projectId: string; name: string; email: string; accessToken: string }>('/auth/register', {
+  return request<{ userId: string; projectId: string | null; name: string; email: string; accessToken: string }>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function loginWithGoogle(idToken: string) {
+  return request<{
+    accessToken: string
+    refreshToken: string
+    expiresAtUtc: string
+    user: SignedInUser
+  }>('/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ idToken }),
+  })
+}
+
+export function setupAccountProject(payload: {
+  name: string
+  projectCode?: string
+  description?: string
+  city?: string
+  contactPersonName: string
+  contactEmail: string
+  contactPhone?: string
+}) {
+  return request<{
+    projectId: string
+    projectCode: string
+    name: string
+    status: string
+    accessToken: string
+    user: SignedInUser
+  }>('/auth/setup-project', {
     method: 'POST',
     body: JSON.stringify(payload),
   })

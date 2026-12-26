@@ -25,8 +25,10 @@ import {
   getProjectDrawings,
   getStoredSession,
   login,
+  loginWithGoogle,
   logout,
-  registerProject,
+  registerAccount,
+  setupAccountProject,
   setStoredProject,
   updateProjectDrawing,
   uploadProjectDrawing,
@@ -35,6 +37,7 @@ import {
   type ProjectSummary,
   type SignedInUser,
 } from './api';
+import { GoogleSignInButton } from './GoogleSignInButton';
 import * as DocumentPicker from 'expo-document-picker';
 import {
   activeFilterCount,
@@ -52,6 +55,7 @@ type Screen =
   | 'welcome'
   | 'sign-in'
   | 'register'
+  | 'setup-project'
   | 'home'
   | 'drawings'
   | 'drawing-detail'
@@ -129,7 +133,15 @@ export default function App() {
   useEffect(() => {
     void getStoredSession().then(async (session) => {
       if (!session.user) return;
-      setUser(session.user);
+      const signedInUser = {
+        ...session.user,
+        projectId: session.user.projectId ?? session.projectId,
+      };
+      setUser(signedInUser);
+      if (!signedInUser.projectId) {
+        setScreen('setup-project');
+        return;
+      }
       setLoading(true);
       try {
         const current = await getCurrentProject();
@@ -352,7 +364,7 @@ export default function App() {
                   <Text style={styles.menuItemText}>Sign in</Text>
                 </Pressable>
                 <Pressable style={[styles.menuItem, styles.menuItemPrimary]} onPress={() => { setMenuOpen(false); setScreen('register'); }}>
-                  <Text style={[styles.menuItemText, styles.menuItemPrimaryText]}>Register project →</Text>
+                  <Text style={[styles.menuItemText, styles.menuItemPrimaryText]}>Create account →</Text>
                 </Pressable>
               </View>
             )}
@@ -388,6 +400,12 @@ export default function App() {
   if (screen === 'sign-in') {
     return <SignInScreen onBack={() => setScreen('welcome')} onRegister={() => setScreen('register')} onSuccess={async (sessionUser) => {
       setUser(sessionUser);
+      if (!sessionUser.projectId) {
+        setProjectId(null);
+        setProject(null);
+        setScreen('setup-project');
+        return;
+      }
       setLoading(true);
       setError('');
       try {
@@ -403,6 +421,10 @@ export default function App() {
   if (screen === 'register') {
     return <RegisterScreen onBack={() => setScreen('welcome')} onSignIn={() => setScreen('sign-in')} onSuccess={async (sessionUser) => {
       setUser(sessionUser);
+      if (!sessionUser.projectId) {
+        setScreen('setup-project');
+        return;
+      }
       setLoading(true);
       setError('');
       try {
@@ -414,6 +436,25 @@ export default function App() {
         setLoading(false);
       }
     }} />;
+  }
+
+  if (screen === 'setup-project' && user) {
+    return <ProjectSetupScreen
+      user={user}
+      onSignOut={() => { void signOut(); }}
+      onSuccess={async (projectUser) => {
+        setUser(projectUser);
+        setLoading(true);
+        setError('');
+        try {
+          await enterWorkspace(await getCurrentProject());
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : 'Unable to load project');
+        } finally {
+          setLoading(false);
+        }
+      }}
+    />;
   }
 
   if (loading && screen !== 'home' && screen !== 'drawings' && screen !== 'drawing-detail') {
@@ -776,7 +817,7 @@ function TabButton({ label, glyph, active, onPress }: { label: string; glyph: st
   );
 }
 
-function SignInScreen({ onBack, onRegister, onSuccess }: { onBack: () => void; onRegister: () => void; onSuccess: (user: SignedInUser) => void }) {
+function SignInScreen({ onBack, onRegister, onSuccess }: { onBack: () => void; onRegister: () => void; onSuccess: (user: SignedInUser) => void | Promise<void> }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -791,9 +832,22 @@ function SignInScreen({ onBack, onRegister, onSuccess }: { onBack: () => void; o
     setError('');
     try {
       const result = await login(email.trim(), password);
-      onSuccess(result.user);
+      await onSuccess(result.user);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to sign in.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const continueWithGoogle = async (idToken: string) => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await loginWithGoogle(idToken);
+      await onSuccess(result.user);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Google sign-in failed.');
     } finally {
       setSubmitting(false);
     }
@@ -841,28 +895,26 @@ function SignInScreen({ onBack, onRegister, onSuccess }: { onBack: () => void; o
         <Pressable style={[styles.primaryButton, submitting && styles.buttonDisabled]} onPress={() => void submit()} disabled={submitting}>
           {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Sign in</Text>}
         </Pressable>
+        <Text style={styles.signInPolicy}>or continue with</Text>
+        <GoogleSignInButton onCredential={(token) => void continueWithGoogle(token)} onError={setError} />
         <Pressable onPress={onRegister}>
-          <Text style={styles.signInPolicy}>New to DrawingHub? <Text style={styles.linkText}>Register a project</Text></Text>
+          <Text style={styles.signInPolicy}>New to DrawingHub? <Text style={styles.linkText}>Create an account</Text></Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; onSignIn: () => void; onSuccess: (user: SignedInUser) => void }) {
+function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; onSignIn: () => void; onSuccess: (user: SignedInUser) => void | Promise<void> }) {
   const [form, setForm] = useState({
-    name: '', projectCode: '', city: '', contactPersonName: '', contactEmail: '', contactPhone: '', password: '',
+    name: '', email: '', password: '',
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const fields: Array<{ key: keyof typeof form; label: string; placeholder: string; required?: boolean; secure?: boolean; keyboard?: 'email-address' | 'phone-pad' }> = [
-    { key: 'name', label: 'Project name *', placeholder: 'e.g. DrawingHub Tower', required: true },
-    { key: 'projectCode', label: 'Project code', placeholder: 'DH-001' },
-    { key: 'city', label: 'City', placeholder: 'Pune' },
-    { key: 'contactPersonName', label: 'Contact person *', placeholder: 'Full name', required: true },
-    { key: 'contactEmail', label: 'Work email *', placeholder: 'name@company.com', required: true, keyboard: 'email-address' },
-    { key: 'contactPhone', label: 'Mobile number *', placeholder: '+91 98765 43210', required: true, keyboard: 'phone-pad' },
-    { key: 'password', label: 'Password *', placeholder: 'Create a secure password', required: true, secure: true },
+  const fields: Array<{ key: keyof typeof form; label: string; placeholder: string; required?: boolean; secure?: boolean; keyboard?: 'email-address' }> = [
+    { key: 'name', label: 'Your name *', placeholder: 'Full name', required: true },
+    { key: 'email', label: 'Email address *', placeholder: 'you@company.com', required: true, keyboard: 'email-address' },
+    { key: 'password', label: 'Password *', placeholder: 'Create a password', required: true, secure: true },
   ];
 
   const submit = async () => {
@@ -873,17 +925,26 @@ function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; o
     setSubmitting(true);
     setError('');
     try {
-      onSuccess(await registerProject({
-        ...form,
+      await onSuccess(await registerAccount({
         name: form.name.trim(),
-        projectCode: form.projectCode.trim() || undefined,
-        city: form.city.trim() || undefined,
-        contactPersonName: form.contactPersonName.trim(),
-        contactEmail: form.contactEmail.trim(),
-        contactPhone: form.contactPhone.trim(),
+        email: form.email.trim(),
+        password: form.password,
       }));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to register the project.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const continueWithGoogle = async (idToken: string) => {
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await loginWithGoogle(idToken);
+      await onSuccess(result.user);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Google sign-up failed.');
     } finally {
       setSubmitting(false);
     }
@@ -898,9 +959,9 @@ function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; o
           <Brand compact />
         </View>
         <View style={styles.signInCopy}>
-          <Text style={styles.eyebrow}>PROJECT ONBOARDING</Text>
-          <Text style={styles.signInTitle}>Create your project workspace</Text>
-          <Text style={styles.signInSubtitle}>Set up the project and its administrator.</Text>
+          <Text style={styles.eyebrow}>CREATE ACCOUNT</Text>
+          <Text style={styles.signInTitle}>Create your account</Text>
+          <Text style={styles.signInSubtitle}>Create an account first, then set up your project.</Text>
         </View>
         {error ? <View style={styles.inlineError}><Text style={styles.inlineErrorText}>{error}</Text></View> : null}
         {fields.map((field) => (
@@ -919,10 +980,101 @@ function RegisterScreen({ onBack, onSignIn, onSuccess }: { onBack: () => void; o
           </View>
         ))}
         <Pressable style={[styles.primaryButton, submitting && styles.buttonDisabled]} onPress={() => void submit()} disabled={submitting}>
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Create project workspace</Text>}
+          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Create account</Text>}
         </Pressable>
+        <Text style={styles.signInPolicy}>or sign up with</Text>
+        <GoogleSignInButton onCredential={(token) => void continueWithGoogle(token)} onError={setError} />
         <Pressable onPress={onSignIn}>
           <Text style={styles.signInPolicy}>Already registered? <Text style={styles.linkText}>Sign in</Text></Text>
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function ProjectSetupScreen({
+  user,
+  onSignOut,
+  onSuccess,
+}: {
+  user: SignedInUser;
+  onSignOut: () => void;
+  onSuccess: (user: SignedInUser) => void | Promise<void>;
+}) {
+  const [form, setForm] = useState({
+    name: '',
+    projectCode: '',
+    city: '',
+    contactPersonName: user.displayName,
+    contactEmail: user.email,
+    contactPhone: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    if (!form.name.trim() || !form.contactPersonName.trim() || !form.contactEmail.trim()) {
+      setError('Enter the project name, contact person and contact email.');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const result = await setupAccountProject({
+        name: form.name.trim(),
+        projectCode: form.projectCode.trim() || undefined,
+        city: form.city.trim() || undefined,
+        contactPersonName: form.contactPersonName.trim(),
+        contactEmail: form.contactEmail.trim(),
+        contactPhone: form.contactPhone.trim() || undefined,
+      });
+      await onSuccess(result.user);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to set up your project.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const fields: Array<{ key: keyof typeof form; label: string; placeholder: string; required?: boolean; keyboard?: 'email-address' | 'phone-pad' }> = [
+    { key: 'name', label: 'Project name *', placeholder: 'e.g. DrawingHub Tower', required: true },
+    { key: 'projectCode', label: 'Project code', placeholder: 'DH-001' },
+    { key: 'city', label: 'City', placeholder: 'Pune' },
+    { key: 'contactPersonName', label: 'Contact person *', placeholder: 'Full name', required: true },
+    { key: 'contactEmail', label: 'Contact email *', placeholder: 'you@company.com', required: true, keyboard: 'email-address' },
+    { key: 'contactPhone', label: 'Mobile number', placeholder: '+91 98765 43210', keyboard: 'phone-pad' },
+  ];
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar style="dark" />
+      <ScrollView contentContainerStyle={styles.signInContainer} keyboardShouldPersistTaps="handled">
+        <View style={styles.signInHeader}>
+          <Brand compact />
+          <Pressable onPress={onSignOut}><Text style={styles.linkText}>Sign out</Text></Pressable>
+        </View>
+        <View style={styles.signInCopy}>
+          <Text style={styles.eyebrow}>PROJECT SETUP</Text>
+          <Text style={styles.signInTitle}>Please set up your project</Text>
+          <Text style={styles.signInSubtitle}>Signed in as {user.email}. Add your project details to continue.</Text>
+        </View>
+        {error ? <View style={styles.inlineError}><Text style={styles.inlineErrorText}>{error}</Text></View> : null}
+        {fields.map((field) => (
+          <View key={field.key} style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>{field.label}</Text>
+            <TextInput
+              value={form[field.key]}
+              onChangeText={(value) => setForm((current) => ({ ...current, [field.key]: value }))}
+              placeholder={field.placeholder}
+              placeholderTextColor="#98a2b3"
+              style={styles.textField}
+              keyboardType={field.keyboard}
+              autoCapitalize={field.keyboard === 'email-address' ? 'none' : 'words'}
+            />
+          </View>
+        ))}
+        <Pressable style={[styles.primaryButton, submitting && styles.buttonDisabled]} onPress={() => void submit()} disabled={submitting}>
+          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Create project workspace</Text>}
         </Pressable>
       </ScrollView>
     </SafeAreaView>

@@ -48,7 +48,9 @@ is needed. Redeploy both the API and web app after updating this version.
 
 Drawing uploads are limited to **50 MB (52,428,800 bytes)** per file. The API
 rejects larger files with `413 FILE_TOO_LARGE`; the web and mobile clients perform
-the same check before uploading.
+the same check before uploading. New blob paths use a sanitized project-name prefix,
+followed by numeric project, drawing, and file identifiers. These numbers preserve
+the uniqueness of the original GUIDs. Existing GUID-based paths remain supported.
 
 - Set these values under the Function App's **Settings > Environment variables**,
   not in source control. Local settings are not deployed.
@@ -69,6 +71,37 @@ the same check before uploading.
 The existing project token is **not secure production authentication or project
 authorization**. Private Blob Storage does not fix that limitation. Do not store
 sensitive drawings until proper authentication and authorization are implemented.
+
+### Account registration and Google sign-in
+
+Accounts can be created with email/password or Google sign-in without entering
+project details. After first sign-in, the app requires the user to set up a project
+before opening the workspace. Project setup creates the project and associates it
+with the account. Google ID tokens are verified by the API against the configured
+OAuth client IDs.
+
+Before deploying this feature:
+
+1. Back up the database and run
+   [`006_allow_projectless_google_accounts.sql`](./DrawApi/Database/006_allow_projectless_google_accounts.sql).
+   It adds a unique Google subject, indexed hashed setup-token and expiry columns,
+   and allows `Users.ProjectId` to be null until project setup. Pending setup
+   tokens expire after eight hours and are stored as hashes.
+2. Create Google OAuth client IDs in Google Cloud Console. Use a Web client for
+   DrawWeb and the mobile web build, plus Android and iOS clients for native builds.
+   Configure the mobile app's package and bundle identifiers in Google Cloud to
+   match the app being built.
+3. Set the Azure Function App setting `GOOGLE_OAUTH_CLIENT_IDS` to a comma-separated
+   list containing every allowed client ID. Do not put client secrets in the app.
+4. Add these public client IDs as GitHub repository **Variables** for the build and
+   deploy workflows: `GOOGLE_WEB_CLIENT_ID`, `GOOGLE_ANDROID_CLIENT_ID`, and
+   `GOOGLE_IOS_CLIENT_ID`. The web/mobile Google buttons remain disabled until the
+   corresponding client ID is configured.
+
+For local builds, set `VITE_GOOGLE_CLIENT_ID` in DrawWeb and
+`EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`, and
+`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` in DrawMobile. The backend still requires
+`GOOGLE_OAUTH_CLIENT_IDS` for token verification.
 
 ### Local development
 

@@ -67,9 +67,9 @@ internal static class ApiHelpers
                 var token = authorization[prefix.Length..].Trim();
                 if (token.StartsWith("project:", StringComparison.OrdinalIgnoreCase))
                     token = token["project:".Length..];
-                if (Guid.TryParse(token, out var projectId))
-                    return projectId;
+                return Guid.TryParse(token, out var projectId) ? projectId : Guid.Empty;
             }
+            return Guid.Empty;
         }
         return Guid.Parse("20000000-0000-0000-0000-000000000001");
     }

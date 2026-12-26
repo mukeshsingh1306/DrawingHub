@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net.Http.Headers;
+using System.Numerics;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
@@ -37,10 +39,13 @@ public sealed class DrawingFileStorage : IDrawingFileStorage
     public bool IsLocal { get; }
 
     public async Task<StoredDrawingFile> UploadAsync(
-        Guid projectId, Guid drawingId, Stream content, CancellationToken cancellationToken)
+        Guid projectId, Guid drawingId, string projectName, Stream content, CancellationToken cancellationToken)
     {
-        var fileId = Guid.NewGuid();
-        var relativePath = $"{projectId:D}/{drawingId:D}/{fileId:D}";
+        var projectPrefix = SanitizeProjectName(projectName);
+        var numericProjectId = ToNumericId(projectId);
+        var numericDrawingId = ToNumericId(drawingId);
+        var fileId = ToNumericId(Guid.NewGuid());
+        var relativePath = $"{projectPrefix}/{numericProjectId}/{numericDrawingId}/{fileId}";
         if (container is not null)
         {
             await container.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
@@ -58,12 +63,12 @@ public sealed class DrawingFileStorage : IDrawingFileStorage
 
         if (!IsLocal)
             throw new InvalidOperationException("Drawing storage is not configured.");
-        var directory = Path.Combine(StorageRoot, projectId.ToString("D"), drawingId.ToString("D"));
+        var directory = Path.Combine(StorageRoot, projectPrefix, numericProjectId, numericDrawingId);
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory);
         else
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var path = Path.Combine(directory, fileId.ToString("D"));
+        var path = Path.Combine(directory, fileId);
         var options = new FileStreamOptions
         {
             Mode = FileMode.CreateNew,
@@ -156,13 +161,46 @@ public sealed class DrawingFileStorage : IDrawingFileStorage
     private string? ResolvePath(Guid projectId, Guid drawingId, string storagePath)
     {
         var parts = storagePath.Split('/');
-        if (parts.Length != 4 || parts[0] != (IsLocal ? "local-development" : "blob")
-            || !Guid.TryParseExact(parts[1], "D", out var storedProject) || storedProject != projectId
-            || !Guid.TryParseExact(parts[2], "D", out var storedDrawing) || storedDrawing != drawingId
-            || !Guid.TryParseExact(parts[3], "D", out var storedFile))
+        var expectedPrefix = IsLocal ? "local-development" : "blob";
+        if (parts.Length == 4 && parts[0] == expectedPrefix
+            && Guid.TryParseExact(parts[1], "D", out var storedProject) && storedProject == projectId
+            && Guid.TryParseExact(parts[2], "D", out var storedDrawing) && storedDrawing == drawingId
+            && Guid.TryParseExact(parts[3], "D", out var storedFile))
+        {
+            return IsLocal
+                ? Path.Combine(StorageRoot, storedProject.ToString("D"), storedDrawing.ToString("D"), storedFile.ToString("D"))
+                : $"{storedProject:D}/{storedDrawing:D}/{storedFile:D}";
+        }
+
+        if (parts.Length != 5 || parts[0] != expectedPrefix
+            || !IsSafeProjectPrefix(parts[1])
+            || parts[2] != ToNumericId(projectId)
+            || parts[3] != ToNumericId(drawingId)
+            || !BigInteger.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out var storedFileId)
+            || storedFileId <= BigInteger.Zero)
             return null;
+
         return IsLocal
-            ? Path.Combine(StorageRoot, storedProject.ToString("D"), storedDrawing.ToString("D"), storedFile.ToString("D"))
-            : $"{storedProject:D}/{storedDrawing:D}/{storedFile:D}";
+            ? Path.Combine(StorageRoot, parts[1], parts[2], parts[3], parts[4])
+            : $"{parts[1]}/{parts[2]}/{parts[3]}/{parts[4]}";
     }
+
+    private static string ToNumericId(Guid id) =>
+        new BigInteger(id.ToByteArray(), isUnsigned: true).ToString(CultureInfo.InvariantCulture);
+
+    private static string SanitizeProjectName(string projectName)
+    {
+        var prefix = new System.Text.StringBuilder(projectName.Length);
+        foreach (var character in projectName.Trim())
+        {
+            if (char.IsAsciiLetterOrDigit(character))
+                prefix.Append(char.ToLowerInvariant(character));
+            else if (prefix.Length > 0 && prefix[^1] != '-')
+                prefix.Append('-');
+        }
+        return prefix.ToString().Trim('-') is { Length: > 0 } value ? value : "project";
+    }
+
+    private static bool IsSafeProjectPrefix(string value) =>
+        value.Length > 0 && value.All(character => char.IsAsciiLetterOrDigit(character) || character == '-');
 }

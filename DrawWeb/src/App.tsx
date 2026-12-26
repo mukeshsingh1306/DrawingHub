@@ -13,6 +13,8 @@ import {
   getHealth,
   createProjectDrawing,
   login,
+  loginWithGoogle,
+  setupAccountProject,
   type Dashboard,
   type Drawing,
   type HealthResponse,
@@ -21,6 +23,7 @@ import {
 } from './api'
 import './App.css'
 import { DrawingPreview } from './DrawingPreview'
+import { GoogleSignInButton } from './GoogleSignInButton'
 
 import { emptyFilters, filterDrawings } from './drawingSearch'
 
@@ -29,7 +32,7 @@ function getSignedInUser(): SignedInUser | null {
   if (stored) {
     try {
       const user = JSON.parse(stored)
-      if (user?.isActive && user.projectId && user.displayName && sessionStorage.getItem('drawinghub-token')) return user
+      if (user?.isActive && user.displayName && sessionStorage.getItem('drawinghub-token')) return user
     } catch {
       sessionStorage.removeItem('drawinghub-user')
     }
@@ -139,7 +142,9 @@ function TopNav({ authenticated = false }: { authenticated?: boolean }) {
       </button>
       <div id="public-nav-actions" className={`nav-actions ${open ? 'open' : ''}`}>
         {authenticated ? (
-          <button className="button primary small" onClick={() => navigate('/projects')}>Open workspace</button>
+          <button className="button primary small" onClick={() => navigate(getSignedInUser()?.projectId ? '/projects' : '/project-setup')}>
+            {getSignedInUser()?.projectId ? 'Open workspace' : 'Set up project'}
+          </button>
         ) : (
           <>
             <button className="button ghost small" onClick={() => navigate('/sign-in')}>Sign in</button>
@@ -200,11 +205,31 @@ function LandingPage() {
   )
 }
 
-function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'reset' | 'verify' }) {
+function PublicFormPage({ mode }: { mode: 'register' | 'create-account' | 'sign-in' | 'forgot' | 'reset' | 'verify' }) {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const isRegister = mode === 'register'
+  const isAccountRegistration = mode === 'create-account'
+
+  function saveSession(accessToken: string, user: SignedInUser) {
+    sessionStorage.setItem('drawinghub-token', accessToken)
+    sessionStorage.setItem('drawinghub-user', JSON.stringify(user))
+  }
+
+  async function finishGoogleSignIn(idToken: string) {
+    setLoading(true)
+    setError('')
+    try {
+      const result = await loginWithGoogle(idToken)
+      saveSession(result.accessToken, result.user)
+      navigate(result.user.projectId ? `/projects/${result.user.projectId}/dashboard` : '/project-setup')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Google sign-in failed.')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -231,21 +256,34 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
         })
         const displayName = String(form.get('contactPersonName') ?? 'Project Administrator')
         const email = String(form.get('contactEmail') ?? '')
-        sessionStorage.setItem('drawinghub-token', result.accessToken)
-        sessionStorage.setItem('drawinghub-user', JSON.stringify({
+        saveSession(result.accessToken, {
           userId: result.userId,
           projectId: result.projectId,
           displayName,
           email,
           isActive: true,
-        }))
+        })
         navigate(`/projects/${project.projectId}/dashboard`)
+        return
+      } else if (isAccountRegistration) {
+        const result = await registerProjectUser({
+          name: String(form.get('name') ?? ''),
+          email: String(form.get('email') ?? ''),
+          password: String(form.get('password') ?? ''),
+        })
+        saveSession(result.accessToken, {
+          userId: result.userId,
+          projectId: result.projectId,
+          displayName: result.name,
+          email: result.email,
+          isActive: true,
+        })
+        navigate('/project-setup')
         return
       } else if (mode === 'sign-in') {
         const result = await login(String(form.get('email') ?? ''), String(form.get('password') ?? ''))
-        sessionStorage.setItem('drawinghub-token', result.accessToken)
-        sessionStorage.setItem('drawinghub-user', JSON.stringify(result.user))
-        navigate(`/projects/${result.user.projectId}/dashboard`)
+        saveSession(result.accessToken, result.user)
+        navigate(result.user.projectId ? `/projects/${result.user.projectId}/dashboard` : '/project-setup')
         return
       } else {
         setMessage(mode === 'forgot' ? 'If the account exists, reset instructions were sent.' : 'Verification complete.')
@@ -259,6 +297,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
 
   const titles = {
     register: ['Create your project workspace', 'Set up the project and its administrator.'],
+    'create-account': ['Create your account', 'Sign up first, then set up your project workspace.'],
     'sign-in': ['Welcome back', 'Sign in to continue to your project workspace.'],
     forgot: ['Recover your account', 'We’ll send secure reset instructions to your email.'],
     reset: ['Set a new password', 'Choose a strong password for your account.'],
@@ -276,7 +315,7 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
       <main className="auth-main">
         <button className="auth-close" onClick={() => navigate('/')} aria-label="Close"><Icon name="close" /></button>
         <form className="auth-form" onSubmit={submit}>
-          <span className="section-kicker">{mode === 'register' ? 'PROJECT ONBOARDING' : 'SECURE ACCESS'}</span>
+          <span className="section-kicker">{mode === 'register' ? 'PROJECT ONBOARDING' : isAccountRegistration ? 'CREATE ACCOUNT' : 'SECURE ACCESS'}</span>
           <h1>{titles[mode][0]}</h1>
           <p>{titles[mode][1]}</p>
           {error && <div className="form-alert error-alert">{error}</div>}
@@ -291,6 +330,12 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
               <label className="field full"><span>Mobile number *</span><input name="contactPhone" required placeholder="+91 98765 43210" /></label>
               <label className="field full"><span>Password *</span><input name="password" type="password" required placeholder="Create a secure password" /></label>
             </div>
+          ) : isAccountRegistration ? (
+            <div className="form-stack">
+              <label className="field"><span>Your name *</span><input name="name" required autoComplete="name" placeholder="Full name" /></label>
+              <label className="field"><span>Email address *</span><input name="email" type="email" required autoComplete="email" placeholder="you@company.com" /></label>
+              <label className="field"><span>Password *</span><input name="password" type="password" required autoComplete="new-password" placeholder="Create a password" /></label>
+            </div>
           ) : mode === 'sign-in' ? (
             <div className="form-stack">
               <label className="field"><span>Email address</span><input name="email" type="email" required placeholder="you@company.com" /></label>
@@ -300,15 +345,90 @@ function PublicFormPage({ mode }: { mode: 'register' | 'sign-in' | 'forgot' | 'r
           ) : (
             <label className="field"><span>Email address</span><input name="email" required placeholder="you@company.com" /></label>
           )}
-          <button className="button primary auth-submit" disabled={loading}>{loading ? 'Please wait…' : isRegister ? 'Create project workspace' : mode === 'sign-in' ? 'Sign in' : 'Continue'}<Icon name="arrow" /></button>
-          {mode === 'sign-in' && <p className="auth-switch">New to DrawingHub? <button type="button" onClick={() => navigate('/register-project')}>Register a project</button></p>}
+          <button className="button primary auth-submit" disabled={loading}>
+            {loading ? 'Please wait…' : isRegister ? 'Create project workspace' : isAccountRegistration ? 'Create account' : mode === 'sign-in' ? 'Sign in' : 'Continue'}
+            <Icon name="arrow" />
+          </button>
+          {(mode === 'sign-in' || isAccountRegistration) && (
+            <>
+              <div className="auth-divider"><span>or</span></div>
+              <GoogleSignInButton onCredential={(idToken) => void finishGoogleSignIn(idToken)} onError={setError} />
+              <p className="auth-switch">
+                {mode === 'sign-in' ? 'New to DrawingHub?' : 'Already have an account?'}{' '}
+                <button type="button" onClick={() => navigate(mode === 'sign-in' ? '/create-account' : '/sign-in')}>
+                  {mode === 'sign-in' ? 'Create account' : 'Sign in'}
+                </button>
+              </p>
+              {mode === 'sign-in' && <p className="auth-switch"><button type="button" onClick={() => navigate('/register-project')}>Register a project workspace instead</button></p>}
+            </>
+          )}
         </form>
       </main>
     </div>
   )
 }
 
-function Workspace({ user, segments, query }: { user: SignedInUser; segments: string[]; query: string }) {
+function ProjectSetupPage({ user }: { user: SignedInUser }) {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setLoading(true)
+    setError('')
+    const form = new FormData(event.currentTarget)
+    try {
+      const result = await setupAccountProject({
+        name: String(form.get('projectName') ?? '').trim(),
+        projectCode: String(form.get('projectCode') ?? '').trim() || undefined,
+        city: String(form.get('city') ?? '').trim() || undefined,
+        contactPersonName: String(form.get('contactPersonName') ?? '').trim(),
+        contactEmail: String(form.get('contactEmail') ?? '').trim(),
+        contactPhone: String(form.get('contactPhone') ?? '').trim() || undefined,
+      })
+      sessionStorage.setItem('drawinghub-token', result.accessToken)
+      sessionStorage.setItem('drawinghub-user', JSON.stringify(result.user))
+      navigate(`/projects/${result.projectId}/dashboard`)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to set up your project.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="auth-shell">
+      <aside className="auth-aside">
+        <button className="brand brand-light" onClick={() => navigate('/')}><Brand light /></button>
+        <div className="auth-intro"><h2>Your project workspace starts here.</h2><p>Set up a project to organize drawings and invite your team.</p></div>
+      </aside>
+      <main className="auth-main">
+        <form className="auth-form" onSubmit={submit}>
+          <span className="section-kicker">PROJECT SETUP</span>
+          <h1>Please set up your project</h1>
+          <p>Signed in as {user.email}. Add your project details to continue.</p>
+          {error && <div className="form-alert error-alert" role="alert">{error}</div>}
+          <div className="form-grid">
+            <label className="field full"><span>Project name *</span><input name="projectName" required maxLength={200} placeholder="e.g. DrawingHub Tower" /></label>
+            <label className="field"><span>Project code</span><input name="projectCode" maxLength={40} placeholder="DH-001" /></label>
+            <label className="field"><span>City</span><input name="city" maxLength={100} placeholder="Pune" /></label>
+            <label className="field"><span>Contact person *</span><input name="contactPersonName" required maxLength={150} defaultValue={user.displayName} /></label>
+            <label className="field"><span>Contact email *</span><input name="contactEmail" type="email" required maxLength={254} defaultValue={user.email} /></label>
+            <label className="field full"><span>Mobile number</span><input name="contactPhone" maxLength={30} placeholder="+91 98765 43210" /></label>
+          </div>
+          <button className="button primary auth-submit" disabled={loading}>{loading ? 'Setting up…' : 'Create project workspace'}<Icon name="arrow" /></button>
+          <p className="auth-switch"><button type="button" onClick={signOut}>Sign out</button></p>
+        </form>
+      </main>
+    </div>
+  )
+}
+
+function hasProject(user: SignedInUser | null): user is SignedInUser & { projectId: string } {
+  return Boolean(user?.projectId)
+}
+
+function Workspace({ user, segments, query }: { user: SignedInUser & { projectId: string }; segments: string[]; query: string }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [project, setProject] = useState<CurrentProject | null>(null)
   const [error, setError] = useState('')
@@ -760,17 +880,26 @@ function SettingsPage({ project, user }: { project: CurrentProject; user: Signed
 export default function App() {
   const { pathname: path, searchParams } = usePath()
   const segments = path.split('/').filter(Boolean)
+  const user = getSignedInUser()
 
   if (path === '/') return <LandingPage />
   if (path === '/register-project') return <PublicFormPage mode="register" />
+  if (path === '/create-account') return <PublicFormPage mode="create-account" />
   if (path === '/sign-in') return <PublicFormPage mode="sign-in" />
+  if (path === '/project-setup') {
+    if (!user) return <PublicFormPage mode="sign-in" />
+    return hasProject(user)
+      ? <Workspace key={user.projectId} user={user} segments={['projects', user.projectId, 'dashboard']} query="" />
+      : <ProjectSetupPage user={user} />
+  }
   if (path === '/forgot-password') return <PublicFormPage mode="forgot" />
   if (path === '/reset-password') return <PublicFormPage mode="reset" />
   if (path === '/verify') return <PublicFormPage mode="verify" />
   if (segments[0] === 'projects') {
-    const user = getSignedInUser()
     return user
-      ? <Workspace key={user.projectId} user={user} segments={segments} query={searchParams.get('q') ?? ''} />
+      ? hasProject(user)
+        ? <Workspace key={user.projectId} user={user} segments={segments} query={searchParams.get('q') ?? ''} />
+        : <ProjectSetupPage user={user} />
       : <PublicFormPage mode="sign-in" />
   }
   return <NotFound />

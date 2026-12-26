@@ -1218,6 +1218,39 @@
   padding: 0;
 }
 
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+
+.google-sign-in {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+
+.google-sign-in > div {
+  width: 100%;
+}
+
+.google-sign-in small {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
 .feature-card,
 .workflow-section,
 .project-card,

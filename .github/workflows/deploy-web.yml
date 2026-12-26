@@ -55,6 +55,7 @@ jobs:
         working-directory: DrawWeb
         env:
           VITE_API_URL: https://drawinghub-api.azurewebsites.net/api
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
 
       - name: Deploy to Azure Static Web Apps
         uses: Azure/static-web-apps-deploy@v1

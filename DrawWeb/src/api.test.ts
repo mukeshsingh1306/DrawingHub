@@ -1,6 +1,14 @@
 // Runtime validation coverage for: DrawingHub API client behavior
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getDrawingFile, getHealth, login, uploadProjectDrawing } from './api'
+import {
+  getDrawingFile,
+  getHealth,
+  login,
+  loginWithGoogle,
+  registerProjectUser,
+  setupAccountProject,
+  uploadProjectDrawing,
+} from './api'
 
 describe('DrawingHub API client', () => {
   afterEach(() => {
@@ -46,6 +54,93 @@ describe('DrawingHub API client', () => {
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ email: 'demo.user@example.com', password: 'demo' }),
+      }),
+    )
+  })
+
+  it('registers an account without requiring a project id', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ userId: 'user-id', projectId: null, name: 'New User', email: 'new@example.com', accessToken: 'user-token' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => null) })
+
+    await registerProjectUser({ name: 'New User', email: 'new@example.com', password: 'password' })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/register'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ name: 'New User', email: 'new@example.com', password: 'password' }),
+      }),
+    )
+  })
+
+  it('sends Google ID tokens to the API for verification', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        accessToken: 'user-token',
+        refreshToken: 'user-token',
+        expiresAtUtc: '2026-12-24T00:00:00Z',
+        user: {
+          userId: 'user-id',
+          displayName: 'New User',
+          email: 'new@example.com',
+          isActive: true,
+          projectId: null,
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => null) })
+
+    await loginWithGoogle('google-id-token')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/google'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ idToken: 'google-id-token' }),
+      }),
+    )
+  })
+
+  it('sets up a project using the signed-in project-less account session', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        projectId: 'project-id',
+        projectCode: 'DH-001',
+        name: 'Project One',
+        status: 'Active',
+        accessToken: 'project-token',
+        user: {
+          userId: 'user-id',
+          displayName: 'New User',
+          email: 'new@example.com',
+          isActive: true,
+          projectId: 'project-id',
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'user-token') })
+    const payload = {
+      name: 'Project One',
+      contactPersonName: 'New User',
+      contactEmail: 'new@example.com',
+    }
+
+    await setupAccountProject(payload)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/setup-project'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: expect.objectContaining({ Authorization: 'Bearer user-token' }),
       }),
     )
   })
