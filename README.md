@@ -72,6 +72,16 @@ The existing project token is **not secure production authentication or project
 authorization**. Private Blob Storage does not fix that limitation. Do not store
 sensitive drawings until proper authentication and authorization are implemented.
 
+### Drawing revisions
+
+Before deploying the API/client revision-history feature, back up the database and
+run [`007_drawing_revision_history.sql`](./DrawApi/Database/007_drawing_revision_history.sql)
+after migration 006. It unifies level/floor values and preserves each existing
+drawing as its current revision. New drawings begin at R0; each uploaded file
+creates the next automatically numbered revision. The API deployment must follow
+the migration so its revision endpoints have the required table. The dashboard
+storage total includes files across all recorded revisions.
+
 ### Account registration and Google sign-in
 
 Accounts can be created with email/password or Google sign-in without entering

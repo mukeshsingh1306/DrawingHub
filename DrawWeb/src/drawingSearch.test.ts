@@ -3,13 +3,13 @@ import { emptyFilters, filterDrawings } from './drawingSearch'
 
 const plan = {
   projectId: 'station', drawingId: 'plan', drawingNumber: 'A-101', title: 'Platform',
-  tower: 'West', floorLevel: '01', revision: 'R2', fileType: 'PDF', fileName: 'Layout.pdf',
+  tower: 'West', level: '01', floorLevel: '01', revision: 'R2', fileType: 'PDF', fileName: 'Layout.pdf',
   drawingDate: '2026-12-01', updatedAt: '2026-12-12T23:59:59',
 }
 const drawings = [plan, { ...plan, drawingId: 'other', tower: 'East', drawingDate: undefined }]
 
 it('combines case-insensitive file search with project metadata filters', () => {
-  const filters = { ...emptyFilters, query: ' LAYOUT ', tower: 'West', floorLevel: '01', revision: 'R2' }
+  const filters = { ...emptyFilters, query: ' LAYOUT ', tower: 'West', level: '01', revision: 'R2' }
   expect(filterDrawings(drawings, filters)).toEqual([plan])
   expect(filterDrawings(drawings, { ...filters, revision: 'R1' })).toEqual([])
 })

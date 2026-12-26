@@ -27,7 +27,8 @@ public sealed class DrawingFunctions
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DrawingId, DrawingNumber, Title, Level, FloorLevel, Tower, Revision,
+            SELECT DrawingId, DrawingNumber, Title, COALESCE(NULLIF(Level, N''), FloorLevel),
+                   COALESCE(NULLIF(Level, N''), FloorLevel), Tower, Revision,
                    DrawingDate, DrawingFilePath, FileName, FileType, FileSize,
                    UploadedBy, UploadedAt, UpdatedAt
             FROM dbo.Drawings
@@ -36,8 +37,7 @@ public sealed class DrawingFunctions
                    OR CHARINDEX(@SearchText, DrawingNumber)>0
                    OR CHARINDEX(@SearchText, Title)>0
                    OR CHARINDEX(@SearchText, Description)>0
-                   OR CHARINDEX(@SearchText, Level)>0
-                   OR CHARINDEX(@SearchText, FloorLevel)>0
+                   OR CHARINDEX(@SearchText, COALESCE(Level, FloorLevel))>0
                    OR CHARINDEX(@SearchText, Tower)>0
                    OR CHARINDEX(@SearchText, Revision)>0
                    OR CHARINDEX(@SearchText, FileName)>0)
@@ -82,7 +82,8 @@ public sealed class DrawingFunctions
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DrawingId, DrawingNumber, Title, Description, Level, FloorLevel, Tower,
+            SELECT DrawingId, DrawingNumber, Title, Description,
+                   COALESCE(NULLIF(Level, N''), FloorLevel), COALESCE(NULLIF(Level, N''), FloorLevel), Tower,
                    Revision, DrawingDate, DrawingFilePath, FileName, FileType, FileSize,
                    UploadedBy, UploadedAt, UpdatedAt
             FROM dbo.Drawings
@@ -162,11 +163,12 @@ public sealed class DrawingFunctions
         command.Parameters.AddWithValue("@DrawingNumber", payload.DrawingNumber.Trim());
         command.Parameters.AddWithValue("@Title", payload.Title.Trim());
         command.Parameters.AddWithValue("@Description", (object?)payload.Description?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Level", (object?)((payload.Level?.Trim() ?? payload.FloorLevel?.Trim())) ?? DBNull.Value);
-        command.Parameters.AddWithValue("@FloorLevel", (object?)payload.FloorLevel?.Trim() ?? DBNull.Value);
+        var level = NullIfWhiteSpace(payload.Level) ?? NullIfWhiteSpace(payload.FloorLevel);
+        command.Parameters.AddWithValue("@Level", (object?)level ?? DBNull.Value);
+        command.Parameters.AddWithValue("@FloorLevel", (object?)level ?? DBNull.Value);
         command.Parameters.AddWithValue("@Tower", (object?)payload.Tower?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Revision", (object?)payload.Revision?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@DrawingDate", (object?)payload.DrawingDate ?? DBNull.Value);
+        command.Parameters.AddWithValue("@Revision", "R0");
+        command.Parameters.AddWithValue("@DrawingDate", (object?)NullIfWhiteSpace(payload.DrawingDate) ?? DBNull.Value);
         command.Parameters.AddWithValue("@DrawingFilePath", payload.DrawingFilePath);
         command.Parameters.AddWithValue("@FileName", NullIfWhiteSpace(payload.FileName) ?? Path.GetFileName(payload.DrawingFilePath));
         command.Parameters.AddWithValue("@FileType", fileType);
@@ -180,10 +182,10 @@ public sealed class DrawingFunctions
                 projectId,
                 drawingNumber = payload.DrawingNumber.Trim(),
                 title = payload.Title.Trim(),
-                level = payload.Level,
-                floorLevel = payload.FloorLevel,
+                level,
+                floorLevel = level,
                 tower = payload.Tower,
-                revision = payload.Revision,
+                revision = "R0",
                 drawingDate = payload.DrawingDate,
                 drawingFilePath = payload.DrawingFilePath,
                 fileName = payload.FileName,
@@ -210,12 +212,14 @@ public sealed class DrawingFunctions
         await using var connection = ApiHelpers.Connection();
         await connection.OpenAsync();
         var hasRefactoredColumns = await ApiHelpers.ColumnExists(connection, "dbo.Drawings", "DrawingFilePath");
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = hasRefactoredColumns
             ? """
               UPDATE dbo.Drawings
               SET DrawingNumber=@DrawingNumber, Title=@Title, Description=@Description,
-                  Level=@Level, FloorLevel=@FloorLevel, Tower=@Tower, Revision=@Revision,
+                  Level=@Level, FloorLevel=@FloorLevel, Tower=@Tower,
                   DrawingDate=@DrawingDate, UpdatedAt=SYSUTCDATETIME()
               WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;
               """
@@ -230,15 +234,190 @@ public sealed class DrawingFunctions
         command.Parameters.AddWithValue("@DrawingNumber", payload.DrawingNumber.Trim());
         command.Parameters.AddWithValue("@Title", payload.Title.Trim());
         command.Parameters.AddWithValue("@Description", (object?)payload.Description?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Level", (object?)((payload.Level?.Trim() ?? payload.FloorLevel?.Trim())) ?? DBNull.Value);
-        command.Parameters.AddWithValue("@FloorLevel", (object?)payload.FloorLevel?.Trim() ?? DBNull.Value);
+        var level = NullIfWhiteSpace(payload.Level) ?? NullIfWhiteSpace(payload.FloorLevel);
+        command.Parameters.AddWithValue("@Level", (object?)level ?? DBNull.Value);
+        command.Parameters.AddWithValue("@FloorLevel", (object?)level ?? DBNull.Value);
         command.Parameters.AddWithValue("@Tower", (object?)payload.Tower?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@Revision", (object?)payload.Revision?.Trim() ?? DBNull.Value);
-        command.Parameters.AddWithValue("@DrawingDate", (object?)payload.DrawingDate ?? DBNull.Value);
+        command.Parameters.AddWithValue("@DrawingDate", (object?)NullIfWhiteSpace(payload.DrawingDate) ?? DBNull.Value);
         var affected = await command.ExecuteNonQueryAsync();
         if (affected == 0)
             return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
+        if (hasRefactoredColumns)
+        {
+            await using var versionUpdate = connection.CreateCommand();
+            versionUpdate.Transaction = transaction;
+            versionUpdate.CommandText = """
+                UPDATE dbo.DrawingVersions
+                SET Title=@Title, Description=@Description, Level=@Level, Tower=@Tower,
+                    DrawingDate=@DrawingDate, UpdatedAt=SYSUTCDATETIME()
+                WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId AND IsCurrent=1;
+                """;
+            versionUpdate.Parameters.AddWithValue("@ProjectId", projectId);
+            versionUpdate.Parameters.AddWithValue("@DrawingId", drawingId);
+            versionUpdate.Parameters.AddWithValue("@Title", payload.Title.Trim());
+            versionUpdate.Parameters.AddWithValue("@Description", (object?)payload.Description?.Trim() ?? DBNull.Value);
+            versionUpdate.Parameters.AddWithValue("@Level", (object?)level ?? DBNull.Value);
+            versionUpdate.Parameters.AddWithValue("@Tower", (object?)payload.Tower?.Trim() ?? DBNull.Value);
+            versionUpdate.Parameters.AddWithValue("@DrawingDate", (object?)NullIfWhiteSpace(payload.DrawingDate) ?? DBNull.Value);
+            await versionUpdate.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
         return await ApiHelpers.Json(request, HttpStatusCode.OK, new { drawingId, updated = true });
+    }
+
+    [Function("GetProjectDrawingVersions")]
+    public async Task<HttpResponseData> GetProjectDrawingVersions(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "drawings/{drawingId:guid}/versions")] HttpRequestData request,
+        Guid drawingId,
+        CancellationToken cancellationToken)
+    {
+        var projectId = ApiHelpers.GetProjectId(request);
+        await using var connection = ApiHelpers.Connection();
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT DrawingVersionId, RevisionCode, Title, Description, Level, Tower, DrawingDate,
+                   DrawingFilePath, FileName, FileType, FileSize, IsCurrent, UploadedAt, UpdatedAt
+            FROM dbo.DrawingVersions
+            WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId
+            ORDER BY CASE WHEN RevisionCode LIKE N'R%'
+                          THEN TRY_CONVERT(INT, SUBSTRING(RevisionCode, 2, 29)) END DESC,
+                     CreatedAt DESC;
+            """;
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@DrawingId", drawingId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var items = new List<object>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(new
+            {
+                drawingVersionId = reader.GetGuid(0),
+                revision = reader.GetString(1),
+                title = reader.GetString(2),
+                description = reader.IsDBNull(3) ? null : reader.GetString(3),
+                level = reader.IsDBNull(4) ? null : reader.GetString(4),
+                floorLevel = reader.IsDBNull(4) ? null : reader.GetString(4),
+                tower = reader.IsDBNull(5) ? null : reader.GetString(5),
+                drawingDate = reader.IsDBNull(6) ? null : reader.GetDateTime(6).ToString("yyyy-MM-dd"),
+                drawingFilePath = reader.GetString(7),
+                fileName = reader.GetString(8),
+                fileType = reader.GetString(9),
+                fileSize = reader.GetInt64(10),
+                isCurrent = reader.GetBoolean(11),
+                uploadedAt = reader.GetDateTime(12),
+                updatedAt = reader.GetDateTime(13)
+            });
+        }
+        return await ApiHelpers.Json(request, HttpStatusCode.OK, new { items });
+    }
+
+    [Function("UpdateProjectDrawingVersion")]
+    public async Task<HttpResponseData> UpdateProjectDrawingVersion(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "drawings/{drawingId:guid}/versions/{versionId:guid}")] HttpRequestData request,
+        Guid drawingId,
+        Guid versionId,
+        CancellationToken cancellationToken)
+    {
+        var payload = await ApiHelpers.ReadJson<DrawingVersionRequest>(request);
+        if (payload is null)
+            return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "Version metadata is required.");
+
+        var projectId = ApiHelpers.GetProjectId(request);
+        var level = NullIfWhiteSpace(payload.Level) ?? NullIfWhiteSpace(payload.FloorLevel);
+        await using var connection = ApiHelpers.Connection();
+        await connection.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await using (var drawingLock = connection.CreateCommand())
+            {
+                drawingLock.Transaction = transaction;
+                drawingLock.CommandText = """
+                    SELECT 1 FROM dbo.Drawings WITH (UPDLOCK, HOLDLOCK)
+                    WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;
+                    """;
+                drawingLock.Parameters.AddWithValue("@ProjectId", projectId);
+                drawingLock.Parameters.AddWithValue("@DrawingId", drawingId);
+                if (await drawingLock.ExecuteScalarAsync(cancellationToken) is null)
+                    return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
+            }
+
+            await using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = """
+                UPDATE dbo.DrawingVersions
+                SET Title=COALESCE(@Title, Title),
+                    Description=CASE WHEN @HasDescription=1 THEN @Description ELSE Description END,
+                    Level=CASE WHEN @HasLevel=1 THEN @Level ELSE Level END,
+                    Tower=CASE WHEN @HasTower=1 THEN @Tower ELSE Tower END,
+                    DrawingDate=CASE WHEN @HasDate=1 THEN @DrawingDate ELSE DrawingDate END,
+                    UpdatedAt=SYSUTCDATETIME()
+                WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId AND DrawingVersionId=@VersionId;
+                """;
+            update.Parameters.AddWithValue("@ProjectId", projectId);
+            update.Parameters.AddWithValue("@DrawingId", drawingId);
+            update.Parameters.AddWithValue("@VersionId", versionId);
+            update.Parameters.AddWithValue("@Title", (object?)NullIfWhiteSpace(payload.Title) ?? DBNull.Value);
+            update.Parameters.AddWithValue("@HasDescription", payload.Description is null ? 0 : 1);
+            update.Parameters.AddWithValue("@Description", (object?)NullIfWhiteSpace(payload.Description) ?? DBNull.Value);
+            update.Parameters.AddWithValue("@HasLevel", payload.Level is not null || payload.FloorLevel is not null ? 1 : 0);
+            update.Parameters.AddWithValue("@Level", (object?)level ?? DBNull.Value);
+            update.Parameters.AddWithValue("@HasTower", payload.Tower is null ? 0 : 1);
+            update.Parameters.AddWithValue("@Tower", (object?)NullIfWhiteSpace(payload.Tower) ?? DBNull.Value);
+            update.Parameters.AddWithValue("@HasDate", payload.DrawingDate is null ? 0 : 1);
+            update.Parameters.AddWithValue("@DrawingDate", (object?)NullIfWhiteSpace(payload.DrawingDate) ?? DBNull.Value);
+            if (await update.ExecuteNonQueryAsync(cancellationToken) == 0)
+                return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "DRAWING_VERSION_NOT_FOUND", "Drawing revision not found.");
+
+            if (payload.IsCurrent == true)
+            {
+                await using var setCurrent = connection.CreateCommand();
+                setCurrent.Transaction = transaction;
+                setCurrent.CommandText = """
+                    UPDATE dbo.DrawingVersions SET IsCurrent=0 WHERE DrawingId=@DrawingId AND IsCurrent=1;
+                    UPDATE dbo.DrawingVersions SET IsCurrent=1 WHERE DrawingVersionId=@VersionId AND DrawingId=@DrawingId;
+                    UPDATE d
+                    SET d.Title=v.Title, d.Description=v.Description, d.Level=v.Level, d.FloorLevel=v.Level,
+                        d.Tower=v.Tower, d.Revision=v.RevisionCode, d.DrawingDate=v.DrawingDate,
+                        d.DrawingFilePath=v.DrawingFilePath, d.FileName=v.FileName, d.FileType=v.FileType,
+                        d.FileSize=v.FileSize, d.UploadedBy=v.UploadedBy, d.UploadedAt=v.UploadedAt,
+                        d.UpdatedAt=SYSUTCDATETIME()
+                    FROM dbo.Drawings d
+                    INNER JOIN dbo.DrawingVersions v ON v.DrawingId=d.DrawingId
+                    WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId AND v.DrawingVersionId=@VersionId;
+                    """;
+                setCurrent.Parameters.AddWithValue("@ProjectId", projectId);
+                setCurrent.Parameters.AddWithValue("@DrawingId", drawingId);
+                setCurrent.Parameters.AddWithValue("@VersionId", versionId);
+                await setCurrent.ExecuteNonQueryAsync(cancellationToken);
+            }
+            else
+            {
+                await using var sync = connection.CreateCommand();
+                sync.Transaction = transaction;
+                sync.CommandText = """
+                    UPDATE d
+                    SET d.Title=v.Title, d.Description=v.Description, d.Level=v.Level, d.FloorLevel=v.Level,
+                        d.Tower=v.Tower, d.DrawingDate=v.DrawingDate, d.UpdatedAt=SYSUTCDATETIME()
+                    FROM dbo.Drawings d
+                    INNER JOIN dbo.DrawingVersions v ON v.DrawingId=d.DrawingId
+                    WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId
+                      AND v.DrawingVersionId=@VersionId AND v.IsCurrent=1;
+                    """;
+                sync.Parameters.AddWithValue("@ProjectId", projectId);
+                sync.Parameters.AddWithValue("@DrawingId", drawingId);
+                sync.Parameters.AddWithValue("@VersionId", versionId);
+                await sync.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            return await ApiHelpers.Json(request, HttpStatusCode.OK, new { drawingId, versionId, updated = true });
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
     }
 
     [Function("DeleteProjectDrawing")]
@@ -295,4 +474,13 @@ public sealed class DrawingFunctions
         [property: JsonPropertyName("drawingFilePath")] string? DrawingFilePath,
         [property: JsonPropertyName("fileName")] string? FileName,
         [property: JsonPropertyName("fileSize")] long? FileSize);
+
+    private sealed record DrawingVersionRequest(
+        [property: JsonPropertyName("title")] string? Title,
+        [property: JsonPropertyName("description")] string? Description,
+        [property: JsonPropertyName("level")] string? Level,
+        [property: JsonPropertyName("floorLevel")] string? FloorLevel,
+        [property: JsonPropertyName("tower")] string? Tower,
+        [property: JsonPropertyName("drawingDate")] string? DrawingDate,
+        [property: JsonPropertyName("isCurrent")] bool? IsCurrent);
 }

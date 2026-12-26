@@ -22,6 +22,7 @@ import {
   getCurrentProject,
   getProjectDashboard,
   getProjectDrawing,
+  getProjectDrawingVersions,
   getProjectDrawings,
   getStoredSession,
   login,
@@ -30,10 +31,11 @@ import {
   registerAccount,
   setupAccountProject,
   setStoredProject,
-  updateProjectDrawing,
+  updateProjectDrawingVersion,
   uploadProjectDrawing,
   type Dashboard,
   type Drawing,
+  type DrawingVersion,
   type ProjectSummary,
   type SignedInUser,
 } from './api';
@@ -165,11 +167,14 @@ export default function App() {
   const [storageUsedBytes, setStorageUsedBytes] = useState(0);
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [selectedDrawing, setSelectedDrawing] = useState<Drawing | null>(null);
+  const [drawingVersions, setDrawingVersions] = useState<DrawingVersion[]>([]);
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editLevel, setEditLevel] = useState('');
   const [editTower, setEditTower] = useState('');
-  const [editRevision, setEditRevision] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editDrawingDate, setEditDrawingDate] = useState('');
   const [filters, setFilters] = useState<DrawingFilters>(emptyFilters);
   const [showFilters, setShowFilters] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -177,6 +182,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const currentVersion = drawingVersions.find((version) => version.isCurrent) ?? null;
+  const selectedVersion = drawingVersions.find((version) => version.drawingVersionId === selectedVersionId) ?? currentVersion;
 
   useEffect(() => {
     void getStoredSession().then(async (session) => {
@@ -212,10 +219,11 @@ export default function App() {
     try {
       const [result, register] = await Promise.all([getProjectDashboard(), getProjectDrawings()]);
       setDrawings(register.items);
-      setStorageUsedBytes(totalDrawingFileSize(register.items));
+      setStorageUsedBytes(result.totalStorageBytes ?? totalDrawingFileSize(register.items));
       setDashboard({
         projectId: result.projectId,
         totalDrawings: result.totalDrawings,
+        totalStorageBytes: result.totalStorageBytes,
         recentUploads: result.recentUploads,
       });
     } catch (reason) {
@@ -262,8 +270,13 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      const detail = await getProjectDrawing(drawing.drawingId);
+      const [detail, versions] = await Promise.all([
+        getProjectDrawing(drawing.drawingId),
+        getProjectDrawingVersions(drawing.drawingId),
+      ]);
       setSelectedDrawing(detail);
+      setDrawingVersions(versions.items);
+      setSelectedVersionId(versions.items.find((version) => version.isCurrent)?.drawingVersionId ?? null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Network unavailable');
     } finally {
@@ -274,7 +287,7 @@ export default function App() {
   const downloadDrawing = async () => {
     if (!selectedDrawing) return;
     try {
-      const result = await downloadProjectDrawing(selectedDrawing.drawingId);
+      const result = await downloadProjectDrawing(selectedDrawing.drawingId, selectedVersion?.drawingVersionId);
       await Linking.openURL(result.downloadUrl);
     } catch (reason) {
       Alert.alert('Download unavailable', reason instanceof Error ? reason.message : 'Unable to download drawing.');
@@ -307,38 +320,57 @@ export default function App() {
   };
 
   const startEditing = () => {
-    if (!selectedDrawing) return;
-    setEditTitle(selectedDrawing.title);
-    setEditLevel(selectedDrawing.level ?? '');
-    setEditTower(selectedDrawing.tower ?? '');
-    setEditRevision(selectedDrawing.revision ?? '');
+    if (!selectedDrawing || !selectedVersion) return;
+    setEditTitle(selectedVersion.title);
+    setEditDescription(selectedVersion.description ?? '');
+    setEditLevel(selectedVersion.level ?? '');
+    setEditTower(selectedVersion.tower ?? '');
+    setEditDrawingDate(selectedVersion.drawingDate ?? '');
     setEditing(true);
   };
 
-  const saveDrawing = async () => {
-    if (!selectedDrawing) return;
+  const saveDrawing = async (makeCurrent = false) => {
+    if (!selectedDrawing || !selectedVersion) return;
     try {
-      await updateProjectDrawing(selectedDrawing.drawingId, {
+      await updateProjectDrawingVersion(selectedDrawing.drawingId, selectedVersion.drawingVersionId, {
         title: editTitle,
+        description: editDescription,
         level: editLevel,
         tower: editTower,
-        revision: editRevision,
+        drawingDate: editDrawingDate,
+        isCurrent: makeCurrent,
       });
-      setSelectedDrawing({
-        ...selectedDrawing,
-        title: editTitle,
-        level: editLevel,
-        tower: editTower,
-        revision: editRevision,
-      });
+      await refreshDrawingVersions();
       setEditing(false);
-      Alert.alert('Drawing updated', 'Drawing metadata was saved.');
+      Alert.alert('Revision updated', 'Revision metadata was saved.');
     } catch (reason) {
       Alert.alert('Update failed', reason instanceof Error ? reason.message : 'Unable to update drawing.');
     }
   };
 
-  const uploadDrawing = async () => {
+  const refreshDrawingVersions = async () => {
+    if (!selectedDrawing) return [];
+    const [detail, versions] = await Promise.all([
+      getProjectDrawing(selectedDrawing.drawingId),
+      getProjectDrawingVersions(selectedDrawing.drawingId),
+    ]);
+    setSelectedDrawing(detail);
+    setDrawingVersions(versions.items);
+    return versions.items;
+  };
+
+  const makeVersionCurrent = async (version: DrawingVersion) => {
+    if (!selectedDrawing) return;
+    try {
+      await updateProjectDrawingVersion(selectedDrawing.drawingId, version.drawingVersionId, { isCurrent: true });
+      setSelectedVersionId(version.drawingVersionId);
+      await refreshDrawingVersions();
+    } catch (reason) {
+      Alert.alert('Update failed', reason instanceof Error ? reason.message : 'Unable to make this revision current.');
+    }
+  };
+
+  const uploadDrawing = async (replaceVersionId?: string) => {
     if (!selectedDrawing) return;
     try {
       const picker = await DocumentPicker.getDocumentAsync({
@@ -352,9 +384,11 @@ export default function App() {
         Alert.alert('Unsupported file', 'Select a DWG, DXF or PDF drawing.');
         return;
       }
-      await uploadProjectDrawing(selectedDrawing.drawingId, asset.name, asset.uri);
-      setSelectedDrawing(await getProjectDrawing(selectedDrawing.drawingId));
-      Alert.alert('Upload complete', `${asset.name} was uploaded.`);
+      const result = await uploadProjectDrawing(selectedDrawing.drawingId, asset.name, asset.uri, replaceVersionId);
+      const versions = await refreshDrawingVersions();
+      const uploadedVersion = versions.find((version) => version.revision === result.revision);
+      if (uploadedVersion) setSelectedVersionId(uploadedVersion.drawingVersionId);
+      Alert.alert('Upload complete', replaceVersionId ? `${asset.name} replaced the selected revision file.` : `${asset.name} was uploaded as a new revision.`);
     } catch (reason) {
       Alert.alert('Upload failed', reason instanceof Error ? reason.message : 'Unable to upload drawing.');
     }
@@ -705,7 +739,7 @@ export default function App() {
                       <Text style={styles.drawingNumber}>{drawing.drawingNumber}</Text>
                       <Text style={styles.drawingTitle} numberOfLines={2}>{drawing.title}</Text>
                       <Text style={styles.drawingMeta}>
-                        {[drawing.tower, drawing.level, drawing.floorLevel].filter(Boolean).join(' · ') || 'Project drawing'}
+                        {[drawing.tower, drawing.level ?? drawing.floorLevel].filter(Boolean).join(' · ') || 'Project drawing'}
                       </Text>
                       {drawing.fileName ? <Text style={styles.drawingMeta} numberOfLines={1}>{drawing.fileName}</Text> : null}
                     </View>
@@ -726,26 +760,29 @@ export default function App() {
             >
               <View style={styles.detailHeading}>
                 <Text style={styles.eyebrow}>{selectedDrawing.drawingNumber}</Text>
-                <Text style={styles.detailTitle}>{selectedDrawing.title}</Text>
+                <Text style={styles.detailTitle}>{selectedVersion?.title ?? selectedDrawing.title}</Text>
               </View>
 
               <View style={styles.detailActions}>
-                <Pressable style={styles.detailActionButton} onPress={() => void uploadDrawing()}><Text style={styles.detailActionText}>Upload</Text></Pressable>
-                <Pressable style={styles.detailActionButton} onPress={() => void downloadDrawing()}><Text style={styles.detailActionText}>Download</Text></Pressable>
-                <Pressable style={styles.detailActionButton} onPress={startEditing}><Text style={styles.detailActionText}>Edit</Text></Pressable>
+                <Pressable style={styles.detailActionButton} onPress={() => void uploadDrawing()}><Text style={styles.detailActionText}>New revision</Text></Pressable>
+                {selectedVersion && <Pressable style={styles.detailActionButton} onPress={() => void uploadDrawing(selectedVersion.drawingVersionId)}><Text style={styles.detailActionText}>Replace file</Text></Pressable>}
+                <Pressable style={styles.detailActionButton} onPress={() => void downloadDrawing()}><Text style={styles.detailActionText}>Download selected</Text></Pressable>
+                {selectedVersion && <Pressable style={styles.detailActionButton} onPress={startEditing}><Text style={styles.detailActionText}>Edit revision</Text></Pressable>}
                 <Pressable style={[styles.detailActionButton, styles.detailActionDanger]} onPress={deleteDrawing}><Text style={styles.detailActionDangerText}>Delete</Text></Pressable>
               </View>
 
               {editing && (
                 <View style={styles.editCard}>
-                  <Text style={styles.detailCardTitle}>Edit drawing metadata</Text>
+                  <Text style={styles.detailCardTitle}>Edit {selectedVersion?.revision ?? 'revision'} metadata</Text>
                   <TextInput value={editTitle} onChangeText={setEditTitle} style={styles.editInput} placeholder="Title" />
-                  <TextInput value={editLevel} onChangeText={setEditLevel} style={styles.editInput} placeholder="Level" />
+                  <TextInput value={editDescription} onChangeText={setEditDescription} style={styles.editInput} placeholder="Description" />
+                  <TextInput value={editLevel} onChangeText={setEditLevel} style={styles.editInput} placeholder="Level / floor" />
                   <TextInput value={editTower} onChangeText={setEditTower} style={styles.editInput} placeholder="Tower" />
-                  <TextInput value={editRevision} onChangeText={setEditRevision} style={styles.editInput} placeholder="Revision" />
+                  <TextInput value={editDrawingDate} onChangeText={setEditDrawingDate} style={styles.editInput} placeholder="Drawing date (YYYY-MM-DD)" />
                   <View style={styles.editActions}>
                     <Pressable style={styles.secondaryButton} onPress={() => setEditing(false)}><Text style={styles.secondaryButtonText}>Cancel</Text></Pressable>
                     <Pressable style={styles.primaryButtonSmall} onPress={() => void saveDrawing()}><Text style={styles.primaryButtonText}>Save</Text></Pressable>
+                    {!selectedVersion?.isCurrent && <Pressable style={styles.primaryButtonSmall} onPress={() => void saveDrawing(true)}><Text style={styles.primaryButtonText}>Save & current</Text></Pressable>}
                   </View>
                 </View>
               )}
@@ -758,21 +795,34 @@ export default function App() {
                     <Text style={styles.detailCardTitle}>Drawing revision</Text>
                     <View style={styles.currentRevisionRow}>
                       <View>
-                        <Text style={styles.detailRevisionCode}>{selectedDrawing.revision ?? 'NO REVISION'}</Text>
-                        <Text style={styles.detailRevisionStatus}>{selectedDrawing.drawingDate ?? 'No drawing date'}</Text>
+                        <Text style={styles.detailRevisionCode}>{selectedVersion?.revision ?? selectedDrawing.revision ?? 'NO REVISION'}</Text>
+                        <Text style={styles.detailRevisionStatus}>{selectedVersion ? selectedVersion.isCurrent ? 'Current revision' : 'Historical revision' : 'Upload pending'} · {selectedVersion?.drawingDate ?? selectedDrawing.drawingDate ?? 'No drawing date'}</Text>
                       </View>
                     </View>
                   </View>
 
                   <View style={styles.detailCard}>
+                    <View style={styles.detailCardHeader}><Text style={styles.detailCardTitle}>Revision history</Text><Text style={styles.countText}>{drawingVersions.length}</Text></View>
+                    {drawingVersions.map((version) => (
+                      <View key={version.drawingVersionId} style={styles.historyRow}>
+                        <Pressable onPress={() => { setSelectedVersionId(version.drawingVersionId); setEditing(false); }} style={styles.historySelect}>
+                          <Text style={styles.historyAction}>{version.revision} · {version.title}</Text>
+                          <Text style={styles.historyStatus}>{version.isCurrent ? 'Current' : 'Select revision'} · {version.fileName ?? 'No file name'}</Text>
+                        </Pressable>
+                        {!version.isCurrent && <Pressable style={styles.historyCurrentButton} onPress={() => void makeVersionCurrent(version)}><Text style={styles.historyCurrentText}>Make current</Text></Pressable>}
+                      </View>
+                    ))}
+                    {drawingVersions.length === 0 && <Text style={styles.historyStatus}>No uploaded revisions yet.</Text>}
+                  </View>
+
+                  <View style={styles.detailCard}>
                     <Text style={styles.detailCardTitle}>Drawing metadata</Text>
-                    <MetadataRow label="Level" value={selectedDrawing.level} />
-                    <MetadataRow label="Floor level" value={selectedDrawing.floorLevel} />
-                    <MetadataRow label="Tower" value={selectedDrawing.tower} />
-                    <MetadataRow label="Revision" value={selectedDrawing.revision} />
-                    <MetadataRow label="Drawing date" value={selectedDrawing.drawingDate} />
-                    <MetadataRow label="File name" value={selectedDrawing.fileName} />
-                    <MetadataRow label="File type" value={selectedDrawing.fileType} />
+                    <MetadataRow label="Level / floor" value={selectedVersion?.level ?? selectedDrawing.level} />
+                    <MetadataRow label="Tower" value={selectedVersion?.tower ?? selectedDrawing.tower} />
+                    <MetadataRow label="Revision" value={selectedVersion?.revision ?? selectedDrawing.revision} />
+                    <MetadataRow label="Drawing date" value={selectedVersion?.drawingDate ?? selectedDrawing.drawingDate} />
+                    <MetadataRow label="File name" value={selectedVersion?.fileName ?? selectedDrawing.fileName} />
+                    <MetadataRow label="File type" value={selectedVersion?.fileType ?? selectedDrawing.fileType} />
                   </View>
 
                 </>
@@ -1513,9 +1563,12 @@ const styles = StyleSheet.create({
   revisionRowStatus: { marginTop: 3, color: colors.muted, fontSize: 9, fontWeight: '800' },
   revisionRowNote: { marginTop: 4, color: '#929bab', fontSize: 9, lineHeight: 13 },
   currentText: { color: colors.green, fontSize: 8, fontWeight: '900' },
-  historyRow: { minHeight: 48, borderTopWidth: 1, borderTopColor: '#edf0f5', justifyContent: 'center' },
+  historyRow: { minHeight: 58, borderTopWidth: 1, borderTopColor: '#edf0f5', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  historySelect: { flex: 1, justifyContent: 'center', paddingVertical: 8 },
   historyAction: { color: colors.ink, fontSize: 11, fontWeight: '800' },
   historyStatus: { marginTop: 3, color: colors.muted, fontSize: 9 },
+  historyCurrentButton: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 7, backgroundColor: '#edf2ff' },
+  historyCurrentText: { color: colors.blue, fontSize: 9, fontWeight: '900' },
   activityCard: { minHeight: 82, marginBottom: 9, borderRadius: 13, borderWidth: 1, borderColor: '#e4e9f2', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', padding: 10, shadowColor: '#233252', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.045, shadowRadius: 8, elevation: 1 },
   activityCardPressed: { opacity: 0.88, borderColor: '#b8c8ec', backgroundColor: '#f8faff' },
   activityIcon: { width: 38, height: 38, borderRadius: 9, backgroundColor: '#edf2ff', alignItems: 'center', justifyContent: 'center' },

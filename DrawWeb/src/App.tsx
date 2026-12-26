@@ -4,9 +4,11 @@ import {
   getProjectDashboard,
   getProjectDrawings,
   getProjectDrawing,
+  getProjectDrawingVersions,
   createProject,
   registerProjectUser,
   updateProjectDrawing,
+  updateProjectDrawingVersion,
   deleteProjectDrawing,
   downloadProjectDrawing,
   uploadProjectDrawing,
@@ -17,6 +19,7 @@ import {
   setupAccountProject,
   type Dashboard,
   type Drawing,
+  type DrawingVersion,
   type HealthResponse,
   type CurrentProject,
   type SignedInUser,
@@ -226,7 +229,7 @@ function LandingPage() {
         </section>
 
         <section className="workflow-section" id="drawing-record">
-          <div className="workflow-copy"><h2>One drawing. One clear record.</h2><p>Store the current revision, level, tower, issue date and file details together in the project register.</p></div>
+          <div className="workflow-copy"><h2>One drawing. A clear revision history.</h2><p>Keep every revision, its file, level, tower and issue date together in the project register.</p></div>
           <div className="workflow-track">
             {['Drawing', 'Revision', 'Location', 'File'].map((field, index) => <div className="workflow-node" key={field}><span>{index + 1}</span><strong>{field}</strong>{field === 'Drawing' && <small>PROJECT REGISTER</small>}</div>)}
           </div>
@@ -568,10 +571,11 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
     Promise.all([getProjectDashboard(), getProjectDrawings()])
       .then(([dashboardData, drawingsData]) => {
         setRecentDrawings(drawingsData.items.slice(0, 4))
-        setStorageUsedBytes(totalDrawingFileSize(drawingsData.items))
+        setStorageUsedBytes(dashboardData.totalStorageBytes ?? totalDrawingFileSize(drawingsData.items))
         setDashboard({
           projectId: dashboardData.projectId,
           totalDrawings: dashboardData.totalDrawings,
+          totalStorageBytes: dashboardData.totalStorageBytes,
           recentUploads: dashboardData.recentUploads,
         })
       })
@@ -659,7 +663,6 @@ function NewDrawingPage({ projectId }: { projectId: string }) {
         level: String(form.get('level') ?? '').trim() || undefined,
         floorLevel: String(form.get('level') ?? '').trim() || undefined,
         tower: building || undefined,
-        revision: String(form.get('revision') ?? '').trim() || undefined,
         drawingDate: String(form.get('drawingDate') ?? '').trim() || undefined,
         drawingFilePath: `drawings/${projectId}/${String(form.get('drawingNumber') ?? '').trim()}/${file.name}`,
         fileName: file.name,
@@ -682,7 +685,7 @@ function NewDrawingPage({ projectId }: { projectId: string }) {
         {createdDrawingId && <div className="form-alert">The drawing record was saved. Retry the upload or open the record to upload it later. Metadata edits on this form will not be saved.</div>}
         <form className="drawing-form panel-card" onSubmit={submitNewDrawing}>
           <div className="form-section"><h2>Drawing identity</h2><p>Structured fields remain searchable across the project register.</p>
-            <div className="form-grid"><label className="field"><span>Drawing number *</span><input name="drawingNumber" required placeholder="DH001-A-01-01-PLAN-001" /></label><label className="field"><span>Title *</span><input name="title" required placeholder="Ground Floor Architectural Plan" /></label><label className="field"><span>Revision</span><input name="revision" placeholder="R0" /></label><label className="field"><span>Drawing date</span><input name="drawingDate" type="date" /></label></div>
+            <div className="form-grid"><label className="field"><span>Drawing number *</span><input name="drawingNumber" required placeholder="DH001-A-01-01-PLAN-001" /></label><label className="field"><span>Title *</span><input name="title" required placeholder="Ground Floor Architectural Plan" /></label><label className="field"><span>Initial revision</span><input value="R0 (assigned automatically)" readOnly /></label><label className="field"><span>Drawing date</span><input name="drawingDate" type="date" /></label></div>
           </div>
           <div className="form-section"><h2>Location & metadata</h2><div className="form-grid"><label className="field"><span>Building / block</span><input name="buildingBlock" placeholder="Tower A / Block 1" /></label><label className="field"><span>Level / floor</span><input name="level" placeholder="Ground Floor" /></label><label className="field full"><span>Description</span><input name="description" placeholder="Drawing description" /></label><label className="field full"><span>Drawing file *</span><input name="drawingFile" type="file" required accept=".dwg,.dxf,.pdf" /></label></div></div>
           <div className="form-actions">{createdDrawingId && <button type="button" className="button ghost" onClick={() => navigate(`/projects/${projectId}/drawings/${createdDrawingId}`)}>Open drawing</button>}<button type="submit" className="button primary" disabled={loading}>{loading ? 'Saving…' : createdDrawingId ? 'Retry upload' : 'Create drawing'}<Icon name="arrow" /></button></div>
@@ -697,12 +700,12 @@ function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQ
   const [advanced, setAdvanced] = useState(false)
   const invalidRange = !!filters.to && filters.from > filters.to
   const filtered = filterDrawings(drawings, filters)
-  const advancedCount = [filters.from, filters.to, filters.tower, filters.floorLevel, filters.revision].filter(Boolean).length
+  const advancedCount = [filters.from, filters.to, filters.tower, filters.revision].filter(Boolean).length
   function clearSearch() {
     setFilters(emptyFilters)
     if (initialQuery) navigate(`/projects/${projectId}/drawings`)
   }
-  function selectFilter(key: 'level' | 'fileType' | 'tower' | 'floorLevel' | 'revision', label: string) {
+  function selectFilter(key: 'level' | 'fileType' | 'tower' | 'revision', label: string) {
     const choices = [...new Set(drawings.map(d => d[key]).filter((value): value is string => !!value))].sort()
     return <select aria-label={label} value={filters[key]} onChange={event => setFilters({ ...filters, [key]: event.target.value })}>
       <option value="">All {label}</option>
@@ -727,7 +730,6 @@ function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQ
           <label className="field"><span>From</span><input type="date" value={filters.from} onChange={e => setFilters({ ...filters, from: e.target.value })} /></label>
           <label className="field"><span>Through</span><input type="date" value={filters.to} onChange={e => setFilters({ ...filters, to: e.target.value })} /></label>
           <label className="field"><span>Tower</span>{selectFilter('tower', 'towers')}</label>
-          <label className="field"><span>Floor</span>{selectFilter('floorLevel', 'floors')}</label>
           <label className="field"><span>Revision</span>{selectFilter('revision', 'revisions')}</label>
         </div>}
       </div>
@@ -754,7 +756,7 @@ function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQ
                     <small className="drawing-file-name">{drawing.fileName ?? `${fileType} drawing`}</small>
                   </div>
                 </div>
-                <div><strong>{drawing.level ?? '—'} level</strong><small>{[drawing.tower, drawing.floorLevel].filter(Boolean).join(' · ') || 'Location not set'}</small></div>
+                <div><strong>{drawing.level ?? '—'} level / floor</strong><small>{drawing.tower ?? 'Location not set'}</small></div>
                 <div><strong>{drawing.revision ?? 'No revision'}</strong><small>Current revision</small></div>
                 <div><StatusPill status={fileType} /></div>
                 <span className="drawing-row-arrow" aria-hidden="true"><Icon name="arrow" size={17} /></span>
@@ -769,12 +771,29 @@ function DrawingsPage({ projectId, initialQuery }: { projectId: string; initialQ
 
 function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawingId: string }) {
   const [drawing, setDrawing] = useState<Drawing | null>(null)
+  const [versions, setVersions] = useState<DrawingVersion[]>([])
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
+  const [editingVersionId, setEditingVersionId] = useState<string | null>(null)
+  const [versionTitle, setVersionTitle] = useState('')
+  const [versionDescription, setVersionDescription] = useState('')
+  const [versionLevel, setVersionLevel] = useState('')
+  const [versionTower, setVersionTower] = useState('')
+  const [versionDate, setVersionDate] = useState('')
   const [saving, setSaving] = useState(false)
+  const currentVersion = versions.find(version => version.isCurrent) ?? null
+  const selectedVersion = versions.find(version => version.drawingVersionId === selectedVersionId) ?? currentVersion
   useEffect(() => {
-    getProjectDrawing(drawingId).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load drawing')).then((data) => data && setDrawing(data)).finally(() => setLoading(false))
+    Promise.all([getProjectDrawing(drawingId), getProjectDrawingVersions(drawingId)])
+      .then(([data, result]) => {
+        setDrawing(data)
+        setVersions(result.items)
+        setSelectedVersionId(result.items.find(version => version.isCurrent)?.drawingVersionId ?? null)
+      })
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load drawing'))
+      .finally(() => setLoading(false))
   }, [projectId, drawingId])
 
   async function saveDrawing(event: FormEvent<HTMLFormElement>) {
@@ -789,22 +808,11 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
         title: String(form.get('title') ?? drawing.title),
         description: String(form.get('description') ?? drawing.description ?? ''),
         level: String(form.get('level') ?? drawing.level ?? ''),
-        floorLevel: String(form.get('floorLevel') ?? drawing.floorLevel ?? ''),
+        floorLevel: String(form.get('level') ?? drawing.level ?? ''),
         tower: String(form.get('tower') ?? drawing.tower ?? ''),
-        revision: String(form.get('revision') ?? drawing.revision ?? ''),
         drawingDate: String(form.get('drawingDate') ?? drawing.drawingDate ?? ''),
       })
-      setDrawing({
-        ...drawing,
-        drawingNumber: String(form.get('drawingNumber') ?? drawing.drawingNumber),
-        title: String(form.get('title') ?? drawing.title),
-        description: String(form.get('description') ?? drawing.description ?? ''),
-        level: String(form.get('level') ?? drawing.level ?? ''),
-        floorLevel: String(form.get('floorLevel') ?? drawing.floorLevel ?? ''),
-        tower: String(form.get('tower') ?? drawing.tower ?? ''),
-        revision: String(form.get('revision') ?? drawing.revision ?? ''),
-        drawingDate: String(form.get('drawingDate') ?? drawing.drawingDate ?? ''),
-      })
+      await refreshVersionHistory()
       setEditing(false)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update drawing.')
@@ -831,7 +839,7 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
     if (!drawing) return
     setError('')
     try {
-      const result = await downloadProjectDrawing(drawingId)
+      const result = await downloadProjectDrawing(drawingId, selectedVersion?.drawingVersionId)
       const link = document.createElement('a')
       link.href = result.downloadUrl
       link.click()
@@ -840,34 +848,112 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
     }
   }
 
-  async function uploadDrawing(file: File) {
+  async function refreshVersionHistory() {
+    const [updatedDrawing, result] = await Promise.all([
+      getProjectDrawing(drawingId),
+      getProjectDrawingVersions(drawingId),
+    ])
+    setDrawing(updatedDrawing)
+    setVersions(result.items)
+  }
+
+  function startEditingVersion(version: DrawingVersion) {
+    setSelectedVersionId(version.drawingVersionId)
+    setEditingVersionId(version.drawingVersionId)
+    setVersionTitle(version.title)
+    setVersionDescription(version.description ?? '')
+    setVersionLevel(version.level ?? '')
+    setVersionTower(version.tower ?? '')
+    setVersionDate(version.drawingDate ?? '')
+  }
+
+  async function saveVersion(makeCurrent = false) {
+    if (!editingVersionId) return
     setSaving(true)
     setError('')
     try {
-      await uploadProjectDrawing(drawingId, file)
-      setDrawing(await getProjectDrawing(drawingId))
+      await updateProjectDrawingVersion(drawingId, editingVersionId, {
+        title: versionTitle,
+        description: versionDescription,
+        level: versionLevel,
+        tower: versionTower,
+        drawingDate: versionDate,
+        isCurrent: makeCurrent,
+      })
+      await refreshVersionHistory()
+      setEditingVersionId(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to update drawing revision.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function makeVersionCurrent(version: DrawingVersion) {
+    setSaving(true)
+    setError('')
+    try {
+      await updateProjectDrawingVersion(drawingId, version.drawingVersionId, { isCurrent: true })
+      setSelectedVersionId(version.drawingVersionId)
+      await refreshVersionHistory()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to make this revision current.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function uploadDrawing(file: File, versionId?: string) {
+    setSaving(true)
+    setError('')
+    try {
+      const uploaded = await uploadProjectDrawing(drawingId, file, versionId)
+      await refreshVersionHistory()
+      if (uploaded.revision) {
+        const result = await getProjectDrawingVersions(drawingId)
+        const latest = result.items.find(version => version.revision === uploaded.revision)
+        if (latest) setSelectedVersionId(latest.drawingVersionId)
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to upload drawing.')
     } finally {
       setSaving(false)
     }
   }
+
+  const previewDrawing = drawing && selectedVersion ? {
+      ...drawing,
+      title: selectedVersion.title,
+      description: selectedVersion.description ?? undefined,
+      level: selectedVersion.level ?? undefined,
+      floorLevel: selectedVersion.level ?? undefined,
+      tower: selectedVersion.tower ?? undefined,
+      revision: selectedVersion.revision,
+      drawingDate: selectedVersion.drawingDate ?? undefined,
+      drawingFilePath: selectedVersion.drawingFilePath,
+      fileName: selectedVersion.fileName,
+      fileType: selectedVersion.fileType,
+      fileSize: selectedVersion.fileSize,
+  } : drawing
   return (
     <>
       {loading && <div className="loading-panel">Loading drawing…</div>}
       {error && <div className="form-alert error-alert">{error}</div>}
       {!loading && drawing && (
         <>
-          <div className="page-heading detail-heading"><div><span className="breadcrumb">Drawing register / {drawing.drawingNumber}</span><h1>{drawing.drawingNumber}</h1><p>{drawing.title}</p></div><div className="detail-actions"><button className="button ghost" onClick={() => void downloadDrawing()}><Icon name="file" /> Download</button><label className="button ghost">Upload file<input type="file" accept=".dwg,.dxf,.pdf" disabled={saving} style={{ display: 'none' }} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadDrawing(file) }} /></label><button className="button ghost" onClick={() => setEditing(!editing)}>Edit metadata</button><button className="button primary" disabled={saving} onClick={() => void removeDrawing()}>Delete drawing</button></div></div>
+          <div className="page-heading detail-heading"><div><span className="breadcrumb">Drawing register / {drawing.drawingNumber}</span><h1>{drawing.drawingNumber}</h1><p>{selectedVersion?.title ?? drawing.title}</p></div><div className="detail-actions">
+            <button className="button ghost" disabled={!selectedVersion} onClick={() => void downloadDrawing()}><Icon name="file" /> Download revision</button>
+            <label className="button ghost">New revision<input type="file" accept=".dwg,.dxf,.pdf" disabled={saving} style={{ display: 'none' }} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadDrawing(file) }} /></label>
+            {selectedVersion && <label className="button ghost">Replace file<input type="file" accept=".dwg,.dxf,.pdf" disabled={saving} style={{ display: 'none' }} onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadDrawing(file, selectedVersion.drawingVersionId) }} /></label>}
+            <button className="button ghost" onClick={() => setEditing(!editing)}>Edit drawing</button><button className="button primary" disabled={saving} onClick={() => void removeDrawing()}>Delete drawing</button>
+          </div></div>
           {editing && (
             <form className="drawing-form panel-card" onSubmit={saveDrawing}>
               <div className="form-section"><h2>Edit drawing metadata</h2><div className="form-grid">
                 <label className="field"><span>Drawing number *</span><input name="drawingNumber" required defaultValue={drawing.drawingNumber} /></label>
                 <label className="field"><span>Title *</span><input name="title" required defaultValue={drawing.title} /></label>
-                <label className="field"><span>Level</span><input name="level" defaultValue={drawing.level ?? ''} /></label>
-                <label className="field"><span>Floor level</span><input name="floorLevel" defaultValue={drawing.floorLevel ?? ''} /></label>
+                <label className="field"><span>Level / floor</span><input name="level" defaultValue={drawing.level ?? drawing.floorLevel ?? ''} /></label>
                 <label className="field"><span>Tower</span><input name="tower" defaultValue={drawing.tower ?? ''} /></label>
-                <label className="field"><span>Revision</span><input name="revision" defaultValue={drawing.revision ?? ''} /></label>
                 <label className="field"><span>Drawing date</span><input name="drawingDate" type="date" defaultValue={drawing.drawingDate ?? ''} /></label>
                 <label className="field full"><span>Description</span><input name="description" defaultValue={drawing.description ?? ''} /></label>
               </div></div>
@@ -875,10 +961,34 @@ function DrawingDetailPage({ projectId, drawingId }: { projectId: string; drawin
             </form>
           )}
           {!editing && <div className="detail-grid">
-            <DrawingPreview key={`${drawing.drawingId}:${drawing.drawingFilePath ?? ''}:${drawing.fileName ?? ''}:${drawing.fileType ?? ''}`} drawing={drawing} />
+            {previewDrawing && <DrawingPreview key={`${drawing.drawingId}:${selectedVersion?.drawingVersionId ?? ''}:${selectedVersion?.drawingFilePath ?? ''}`} drawing={previewDrawing} revisionId={selectedVersion?.drawingVersionId} />}
             <aside className="detail-sidebar">
-              <section className="panel-card"><div className="panel-title"><h2>Drawing record</h2></div><div className="revision-meta"><div><span>Revision</span><strong>{drawing.revision ?? '—'}</strong></div><div><span>Drawing date</span><strong>{drawing.drawingDate ?? '—'}</strong></div><div><span>File type</span><strong>{drawing.fileType ?? '—'}</strong></div></div></section>
-              <section className="panel-card"><div className="panel-title"><h2>Metadata</h2></div><dl className="metadata-list"><div><dt>Level</dt><dd>{drawing.level ?? '—'}</dd></div><div><dt>Floor level</dt><dd>{drawing.floorLevel ?? '—'}</dd></div><div><dt>Tower</dt><dd>{drawing.tower ?? '—'}</dd></div><div><dt>File name</dt><dd>{drawing.fileName ?? '—'}</dd></div><div><dt>File size</dt><dd>{drawing.fileSize ? `${Math.round(drawing.fileSize / 1024)} KB` : '—'}</dd></div></dl></section>
+              <section className="panel-card"><div className="panel-title"><h2>Drawing record</h2></div><div className="revision-meta"><div><span>Revision</span><strong>{selectedVersion?.revision ?? drawing.revision ?? '—'}</strong></div><div><span>Status</span><strong>{selectedVersion ? selectedVersion.isCurrent ? 'Current' : 'Historical' : 'Upload pending'}</strong></div><div><span>Drawing date</span><strong>{selectedVersion?.drawingDate ?? drawing.drawingDate ?? '—'}</strong></div><div><span>File type</span><strong>{selectedVersion?.fileType ?? drawing.fileType ?? '—'}</strong></div></div></section>
+              <section className="panel-card"><div className="panel-title"><h2>Metadata</h2></div><dl className="metadata-list"><div><dt>Level / floor</dt><dd>{selectedVersion?.level ?? '—'}</dd></div><div><dt>Tower</dt><dd>{selectedVersion?.tower ?? '—'}</dd></div><div><dt>File name</dt><dd>{selectedVersion?.fileName ?? '—'}</dd></div><div><dt>File size</dt><dd>{selectedVersion?.fileSize ? `${Math.round(selectedVersion.fileSize / 1024)} KB` : '—'}</dd></div></dl></section>
+              <section className="panel-card version-history">
+                <div className="panel-title"><h2>Revision history</h2><span>{versions.length}</span></div>
+                {versions.map(version => <div className="version-history-row" key={version.drawingVersionId}>
+                  <button className={`version-select${selectedVersion?.drawingVersionId === version.drawingVersionId ? ' selected' : ''}`} onClick={() => { setSelectedVersionId(version.drawingVersionId); setEditingVersionId(null) }}>
+                    <strong>{version.revision} · {version.title}</strong><small>{version.isCurrent ? 'Current revision' : version.fileName ?? 'No file'}</small>
+                  </button>
+                  <button className="text-button" onClick={() => startEditingVersion(version)}>Edit</button>
+                  {!version.isCurrent && <button className="text-button" disabled={saving} onClick={() => void makeVersionCurrent(version)}>Make current</button>}
+                </div>)}
+                {versions.length === 0 && <p className="empty-copy">No revisions have been uploaded.</p>}
+                {editingVersionId && (
+                  <form className="version-edit-form" onSubmit={event => { event.preventDefault(); void saveVersion(false) }}>
+                    <h3>Edit {versions.find(version => version.drawingVersionId === editingVersionId)?.revision}</h3>
+                    <label className="field"><span>Title</span><input value={versionTitle} onChange={event => setVersionTitle(event.target.value)} required /></label>
+                    <label className="field"><span>Description</span><input value={versionDescription} onChange={event => setVersionDescription(event.target.value)} /></label>
+                    <label className="field"><span>Level / floor</span><input value={versionLevel} onChange={event => setVersionLevel(event.target.value)} /></label>
+                    <label className="field"><span>Tower</span><input value={versionTower} onChange={event => setVersionTower(event.target.value)} /></label>
+                    <label className="field"><span>Drawing date</span><input type="date" value={versionDate} onChange={event => setVersionDate(event.target.value)} /></label>
+                    <div className="form-actions"><button type="button" className="button ghost" onClick={() => setEditingVersionId(null)}>Cancel</button><button type="submit" className="button primary" disabled={saving}>Save</button>
+                      {!versions.find(version => version.drawingVersionId === editingVersionId)?.isCurrent && <button type="button" className="button primary" disabled={saving} onClick={() => void saveVersion(true)}>Save & make current</button>}
+                    </div>
+                  </form>
+                )}
+              </section>
             </aside>
           </div>}
         </>

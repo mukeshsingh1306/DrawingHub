@@ -77,9 +77,28 @@ export interface Drawing {
   updatedAt?: string;
 }
 
+export interface DrawingVersion {
+  drawingVersionId: string;
+  revision: string;
+  title: string;
+  description?: string | null;
+  level?: string | null;
+  floorLevel?: string | null;
+  tower?: string | null;
+  drawingDate?: string | null;
+  drawingFilePath?: string | null;
+  fileName?: string | null;
+  fileType?: string | null;
+  fileSize?: number | null;
+  isCurrent: boolean;
+  uploadedAt?: string;
+  updatedAt?: string;
+}
+
 export interface Dashboard {
   projectId: string;
   totalDrawings: number;
+  totalStorageBytes?: number;
   recentUploads: unknown[];
 }
 
@@ -355,6 +374,7 @@ export function getProjectDashboard() {
   return request<{
     projectId: string;
     totalDrawings: number;
+    totalStorageBytes?: number;
     recentUploads: unknown[];
     drawingsByLevel: Array<{ level: string; count: number }>;
     drawingsByTower: Array<{ tower: string; count: number }>;
@@ -370,6 +390,10 @@ export function getProjectDrawing(drawingId: string) {
   return request<Drawing>(`/drawings/${drawingId}`);
 }
 
+export function getProjectDrawingVersions(drawingId: string) {
+  return request<{ items: DrawingVersion[] }>(`/drawings/${drawingId}/versions`);
+}
+
 export function createProjectDrawing(payload: {
   drawingNumber: string;
   title: string;
@@ -377,7 +401,6 @@ export function createProjectDrawing(payload: {
   level?: string;
   floorLevel?: string;
   tower?: string;
-  revision?: string;
   drawingDate?: string;
   drawingFilePath: string;
   fileName?: string;
@@ -396,21 +419,32 @@ export function updateProjectDrawing(drawingId: string, payload: object) {
   });
 }
 
+export function updateProjectDrawingVersion(drawingId: string, versionId: string, payload: object) {
+  return request<{ drawingId: string; versionId: string; updated: boolean }>(`/drawings/${drawingId}/versions/${versionId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteProjectDrawing(drawingId: string) {
   return request<{ drawingId: string; deleted: boolean }>(`/drawings/${drawingId}`, { method: 'DELETE' });
 }
 
-export function downloadProjectDrawing(drawingId: string) {
-  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`);
+export function downloadProjectDrawing(drawingId: string, versionId?: string) {
+  const query = versionId ? `?revisionId=${encodeURIComponent(versionId)}` : '';
+  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download${query}`);
 }
 
-export async function uploadProjectDrawing(drawingId: string, fileName: string, uri: string) {
+export async function uploadProjectDrawing(drawingId: string, fileName: string, uri: string, versionId?: string) {
   const fileResponse = await fetch(uri);
   if (!fileResponse.ok) throw new Error('Unable to read the selected drawing file.');
   const file = await fileResponse.blob();
   if (file.size > 50 * 1024 * 1024)
     throw new Error('Drawing files must be 50 MB or smaller.');
-  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(fileName)}`, {
+  const path = versionId
+    ? `/drawings/${drawingId}/versions/${versionId}/upload`
+    : `/drawings/${drawingId}/upload`;
+  return request<{ drawingId: string; revision?: string; drawingFilePath: string; fileType: string }>(`${path}?fileName=${encodeURIComponent(fileName)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,

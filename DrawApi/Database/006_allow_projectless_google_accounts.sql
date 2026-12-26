@@ -35,18 +35,18 @@ IF NOT EXISTS (
     WHERE name = N'UX_Users_GoogleSubject'
       AND object_id = OBJECT_ID(N'dbo.Users')
 )
-    CREATE UNIQUE INDEX UX_Users_GoogleSubject
+    EXEC(N'CREATE UNIQUE INDEX UX_Users_GoogleSubject
         ON dbo.Users(GoogleSubject)
-        WHERE GoogleSubject IS NOT NULL;
+        WHERE GoogleSubject IS NOT NULL;');
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes
     WHERE name = N'IX_Users_SetupTokenHash'
       AND object_id = OBJECT_ID(N'dbo.Users')
 )
-    CREATE INDEX IX_Users_SetupTokenHash
+    EXEC(N'CREATE INDEX IX_Users_SetupTokenHash
         ON dbo.Users(SetupTokenHash)
-        WHERE SetupTokenHash IS NOT NULL;
+        WHERE SetupTokenHash IS NOT NULL;');
 
 IF EXISTS (
     SELECT 1 FROM sys.columns

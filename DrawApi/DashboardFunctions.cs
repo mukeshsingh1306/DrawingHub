@@ -15,11 +15,18 @@ public sealed class DashboardFunctions
         await using var connection = ApiHelpers.Connection();
         await connection.OpenAsync();
         int totalDrawings;
+        long totalStorageBytes;
         await using (var totals = connection.CreateCommand())
         {
             totals.CommandText = "SELECT COUNT(*) FROM dbo.Drawings WHERE ProjectId=@ProjectId;";
             totals.Parameters.AddWithValue("@ProjectId", projectId);
             totalDrawings = Convert.ToInt32(await totals.ExecuteScalarAsync());
+        }
+        await using (var storage = connection.CreateCommand())
+        {
+            storage.CommandText = "SELECT COALESCE(SUM(FileSize), 0) FROM dbo.DrawingVersions WHERE ProjectId=@ProjectId;";
+            storage.Parameters.AddWithValue("@ProjectId", projectId);
+            totalStorageBytes = Convert.ToInt64(await storage.ExecuteScalarAsync());
         }
 
         var byLevel = new List<object>();
@@ -58,6 +65,7 @@ public sealed class DashboardFunctions
         {
             projectId,
             totalDrawings,
+            totalStorageBytes,
             recentUploads = Array.Empty<object>(),
             drawingsByLevel = byLevel,
             drawingsByTower = byTower,

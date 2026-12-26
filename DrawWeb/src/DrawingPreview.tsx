@@ -17,8 +17,9 @@ async function getSampleFile(signal: AbortSignal) {
   return response.arrayBuffer()
 }
 
-export function DrawingPreview(props: { drawing: Drawing } | { sample: true }) {
+export function DrawingPreview(props: { drawing: Drawing; revisionId?: string } | { sample: true }) {
   const drawing = 'drawing' in props ? props.drawing : null
+  const revisionId = 'drawing' in props ? props.revisionId : undefined
   const fileName = drawing ? drawing.fileName : sampleFile
   const drawingId = drawing?.drawingId
   const [preview, setPreview] = useState<PreviewState>({ status: 'loading' })
@@ -36,7 +37,7 @@ export function DrawingPreview(props: { drawing: Drawing } | { sample: true }) {
 
       const content = drawingId === undefined
         ? await getSampleFile(controller.signal)
-        : await getDrawingFile(drawingId, controller.signal)
+        : await getDrawingFile(drawingId, controller.signal, revisionId)
       if (disposed) return
       if (fileType === 'PDF') {
         pdfUrl = URL.createObjectURL(new Blob([content], { type: 'application/pdf' }))
@@ -94,7 +95,7 @@ export function DrawingPreview(props: { drawing: Drawing } | { sample: true }) {
       if (pdfUrl) URL.revokeObjectURL(pdfUrl)
       if (manager) void manager.destroy().catch((error: unknown) => console.error('Unable to release CAD viewer resources:', error))
     }
-  }, [drawingId, drawing?.drawingFilePath, fileName, fileType])
+  }, [drawingId, drawing?.drawingFilePath, fileName, fileType, revisionId])
 
   return (
     <section className="drawing-preview panel-card">

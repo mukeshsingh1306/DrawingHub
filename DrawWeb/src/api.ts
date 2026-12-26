@@ -79,9 +79,28 @@ export interface Drawing {
   updatedAt?: string
 }
 
+export interface DrawingVersion {
+  drawingVersionId: string
+  revision: string
+  title: string
+  description?: string | null
+  level?: string | null
+  floorLevel?: string | null
+  tower?: string | null
+  drawingDate?: string | null
+  drawingFilePath?: string | null
+  fileName?: string | null
+  fileType?: string | null
+  fileSize?: number | null
+  isCurrent: boolean
+  uploadedAt?: string
+  updatedAt?: string
+}
+
 export interface Dashboard {
   projectId: string
   totalDrawings: number
+  totalStorageBytes?: number
   recentUploads: unknown[]
 }
 
@@ -114,10 +133,15 @@ export function getProjectDrawing(drawingId: string) {
   return request<Drawing>(`/drawings/${drawingId}`)
 }
 
+export function getProjectDrawingVersions(drawingId: string) {
+  return request<{ items: DrawingVersion[] }>(`/drawings/${drawingId}/versions`)
+}
+
 export function getProjectDashboard() {
   return request<{
     projectId: string
     totalDrawings: number
+    totalStorageBytes?: number
     recentUploads: unknown[]
     drawingsByLevel: Array<{ level: string; count: number }>
     drawingsByTower: Array<{ tower: string; count: number }>
@@ -132,7 +156,6 @@ export function createProjectDrawing(payload: {
   level?: string
   floorLevel?: string
   tower?: string
-  revision?: string
   drawingDate?: string
   drawingFilePath: string
   fileName?: string
@@ -151,10 +174,23 @@ export function updateProjectDrawing(drawingId: string, payload: Partial<{
   level: string
   floorLevel: string
   tower: string
-  revision: string
   drawingDate: string
 }>) {
   return request<{ drawingId: string; updated: boolean }>(`/drawings/${drawingId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function updateProjectDrawingVersion(drawingId: string, versionId: string, payload: Partial<{
+  title: string
+  description: string
+  level: string
+  tower: string
+  drawingDate: string
+  isCurrent: boolean
+}>) {
+  return request<{ drawingId: string; versionId: string; updated: boolean }>(`/drawings/${drawingId}/versions/${versionId}`, {
     method: 'PUT',
     body: JSON.stringify(payload),
   })
@@ -166,10 +202,13 @@ export function deleteProjectDrawing(drawingId: string) {
   })
 }
 
-export function uploadProjectDrawing(drawingId: string, file: File) {
+export function uploadProjectDrawing(drawingId: string, file: File, versionId?: string) {
   if (file.size > 50 * 1024 * 1024)
     throw new Error('FILE_TOO_LARGE: Drawing files must be 50 MB or smaller.')
-  return request<{ drawingId: string; drawingFilePath: string; fileType: string }>(`/drawings/${drawingId}/upload?fileName=${encodeURIComponent(file.name)}`, {
+  const path = versionId
+    ? `/drawings/${drawingId}/versions/${versionId}/upload`
+    : `/drawings/${drawingId}/upload`
+  return request<{ drawingId: string; revision?: string; drawingFilePath: string; fileType: string }>(`${path}?fileName=${encodeURIComponent(file.name)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
@@ -238,12 +277,14 @@ export function setupAccountProject(payload: {
   })
 }
 
-export function downloadProjectDrawing(drawingId: string, signal?: AbortSignal) {
-  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download`, { signal })
+export function downloadProjectDrawing(drawingId: string, versionId?: string, signal?: AbortSignal) {
+  const query = versionId ? `?revisionId=${encodeURIComponent(versionId)}` : ''
+  return request<{ downloadUrl: string; expiresAtUtc: string }>(`/drawings/${drawingId}/download${query}`, { signal })
 }
 
-export async function getDrawingFile(drawingId: string, signal?: AbortSignal): Promise<ArrayBuffer> {
-  const response = await fetchApi(`/drawings/${drawingId}/download?content=true`, {
+export async function getDrawingFile(drawingId: string, signal?: AbortSignal, versionId?: string): Promise<ArrayBuffer> {
+  const revision = versionId ? `&revisionId=${encodeURIComponent(versionId)}` : ''
+  const response = await fetchApi(`/drawings/${drawingId}/download?content=true${revision}`, {
     signal,
     headers: { Accept: 'application/octet-stream' },
   })

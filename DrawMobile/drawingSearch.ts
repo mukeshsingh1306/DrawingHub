@@ -1,13 +1,12 @@
 import type { Drawing } from './api';
 
 export type DateField = 'drawingDate' | 'uploadedAt' | 'updatedAt';
-export type FacetKey = 'level' | 'fileType' | 'tower' | 'floorLevel' | 'revision';
+export type FacetKey = 'level' | 'fileType' | 'tower' | 'revision';
 
 export const facetLabels: Record<FacetKey, string> = {
   level: 'Level',
   fileType: 'File type',
   tower: 'Tower',
-  floorLevel: 'Floor',
   revision: 'Revision',
 };
 
@@ -18,7 +17,7 @@ export const dateFieldLabels: Record<DateField, string> = {
 };
 
 export const emptyFilters = {
-  query: '', level: '', fileType: '', tower: '', floorLevel: '', revision: '',
+  query: '', level: '', fileType: '', tower: '', revision: '',
   dateField: 'drawingDate' as DateField, from: '', to: '',
 };
 
@@ -38,7 +37,7 @@ export function filterDrawings(drawings: Drawing[], filters: DrawingFilters) {
   const term = filters.query.trim().toLowerCase();
   return drawings.filter((drawing) => {
     const fields = [drawing.drawingNumber, drawing.title, drawing.fileName, drawing.level,
-      drawing.floorLevel, drawing.tower, drawing.revision, drawing.fileType];
+      drawing.tower, drawing.revision, drawing.fileType];
     if (term && !fields.some((value) => value?.toLowerCase().includes(term))) return false;
     for (const key of Object.keys(facetLabels) as FacetKey[]) {
       if (filters[key] && drawing[key] !== filters[key]) return false;

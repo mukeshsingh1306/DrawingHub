@@ -1423,6 +1423,61 @@
   letter-spacing: .04em;
 }
 
+.version-history .panel-title {
+  justify-content: space-between;
+}
+
+.version-history .panel-title > span {
+  color: #78839a;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.version-history-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 54px;
+  border-top: 1px solid #edf0f5;
+}
+
+.version-select {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+  color: var(--ink);
+  text-align: left;
+}
+
+.version-select strong,
+.version-select small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-select strong { font-size: 10px; }
+.version-select small { margin-top: 4px; color: #929bab; font-size: 9px; }
+.version-select.selected strong { color: #3157d5; }
+
+.version-edit-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #edf0f5;
+}
+
+.version-edit-form h3 { margin: 0; font-size: 13px; }
+.version-edit-form .form-actions { flex-wrap: wrap; gap: 7px; }
+
+@media (max-width: 760px) {
+  .detail-heading .detail-actions { display: flex; flex-wrap: wrap; }
+}
+
 .status-pill.good-for-construction,
 .status-pill.active {
   background: #e7f6ef;

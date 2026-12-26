@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   getDrawingFile,
   getHealth,
+  getProjectDrawingVersions,
   login,
   loginWithGoogle,
   registerProjectUser,
   setupAccountProject,
+  updateProjectDrawingVersion,
   uploadProjectDrawing,
 } from './api'
 
@@ -166,6 +168,45 @@ describe('DrawingHub API client', () => {
           Authorization: 'Bearer project-token',
         }),
       }),
+    )
+  })
+
+  it('loads revision history and supports making an older revision current', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: [{ drawingVersionId: 'version-id', revision: 'R0', isCurrent: false }] }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
+
+    await expect(getProjectDrawingVersions('drawing-id')).resolves.toEqual({
+      items: [{ drawingVersionId: 'version-id', revision: 'R0', isCurrent: false }],
+    })
+    await updateProjectDrawingVersion('drawing-id', 'version-id', { isCurrent: true })
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      expect.stringContaining('/drawings/drawing-id/versions/version-id'),
+      expect.objectContaining({
+        method: 'PUT',
+        body: JSON.stringify({ isCurrent: true }),
+      }),
+    )
+  })
+
+  it('uploads a replacement file to the selected revision without creating a new revision', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ drawingId: 'drawing-id', revision: 'R0', fileType: 'PDF' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('sessionStorage', { getItem: vi.fn(() => 'project-token') })
+    const file = new File(['updated drawing'], 'revised plan.pdf', { type: 'application/pdf' })
+
+    await uploadProjectDrawing('drawing-id', file, 'version-id')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/drawings/drawing-id/versions/version-id/upload?fileName=revised%20plan.pdf'),
+      expect.objectContaining({ method: 'POST', body: file }),
     )
   })
 

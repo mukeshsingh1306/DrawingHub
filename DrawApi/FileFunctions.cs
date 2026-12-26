@@ -5,6 +5,7 @@ using Azure;
 using DrawApi.Services;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 
 namespace DrawApi;
@@ -19,9 +20,18 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "drawings/{drawingId:guid}/upload")] HttpRequestData request,
         Guid drawingId,
         CancellationToken cancellationToken) =>
-        WithStorageErrors(request, () => Upload(request, drawingId, cancellationToken));
+        WithStorageErrors(request, () => Upload(request, drawingId, null, cancellationToken));
 
-    private async Task<HttpResponseData> Upload(HttpRequestData request, Guid drawingId, CancellationToken cancellationToken)
+    [Function("ReplaceProjectDrawingVersionFile")]
+    public Task<HttpResponseData> ReplaceProjectDrawingVersionFile(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "drawings/{drawingId:guid}/versions/{versionId:guid}/upload")] HttpRequestData request,
+        Guid drawingId,
+        Guid versionId,
+        CancellationToken cancellationToken) =>
+        WithStorageErrors(request, () => Upload(request, drawingId, versionId, cancellationToken));
+
+    private async Task<HttpResponseData> Upload(
+        HttpRequestData request, Guid drawingId, Guid? versionId, CancellationToken cancellationToken)
     {
         if (!storage.IsAvailable)
             return await StorageUnavailable(request);
@@ -44,75 +54,165 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
         var projectId = ApiHelpers.GetProjectId(request);
         await using var connection = ApiHelpers.Connection();
         await connection.OpenAsync(cancellationToken);
-        await using var verify = connection.CreateCommand();
-        verify.CommandText = """
-            SELECT p.Name
-            FROM dbo.Drawings d
-            INNER JOIN dbo.Projects p ON p.ProjectId=d.ProjectId
-            WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId;
-            """;
-        verify.Parameters.AddWithValue("@ProjectId", projectId);
-        verify.Parameters.AddWithValue("@DrawingId", drawingId);
-        if (await verify.ExecuteScalarAsync(cancellationToken) is not string projectName)
-            return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
-
-        var uploaded = await storage.UploadAsync(projectId, drawingId, projectName, request.Body, cancellationToken);
-        if (uploaded.Length == 0)
-        {
-            await storage.DeleteAsync(projectId, drawingId, uploaded.StoragePath, cancellationToken);
-            return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "EMPTY_FILE", "Select a non-empty drawing file.");
-        }
-        if (uploaded.Length > MaxDrawingFileSize)
-        {
-            await storage.DeleteAsync(projectId, drawingId, uploaded.StoragePath, cancellationToken);
-            return await ApiHelpers.Problem(request, HttpStatusCode.RequestEntityTooLarge, "FILE_TOO_LARGE", "Drawing files must be 50 MB or smaller.");
-        }
-
-        var storagePath = uploaded.StoragePath;
-        await using var update = connection.CreateCommand();
-        update.CommandText = """
-            UPDATE dbo.Drawings
-            SET DrawingFilePath=@Path, FileName=@FileName, FileType=@FileType, FileSize=@FileSize,
-                UploadedAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME()
-            WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;
-            """;
-        update.Parameters.AddWithValue("@Path", storagePath);
-        update.Parameters.AddWithValue("@FileName", fileName);
-        update.Parameters.AddWithValue("@FileType", extension);
-        update.Parameters.AddWithValue("@FileSize", uploaded.Length);
-        update.Parameters.AddWithValue("@ProjectId", projectId);
-        update.Parameters.AddWithValue("@DrawingId", drawingId);
-        int updated;
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        string? storagePath = null;
+        var persisted = false;
         try
         {
-            updated = await update.ExecuteNonQueryAsync(cancellationToken);
+            await using var drawing = connection.CreateCommand();
+            drawing.Transaction = transaction;
+            drawing.CommandText = """
+                SELECT p.Name, d.Title, d.Description, COALESCE(NULLIF(d.Level, N''), d.FloorLevel),
+                       d.Tower, d.DrawingDate
+                FROM dbo.Drawings d WITH (UPDLOCK, HOLDLOCK)
+                INNER JOIN dbo.Projects p ON p.ProjectId=d.ProjectId
+                WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId;
+                """;
+            drawing.Parameters.AddWithValue("@ProjectId", projectId);
+            drawing.Parameters.AddWithValue("@DrawingId", drawingId);
+            string projectName;
+            string title;
+            string? description;
+            string? level;
+            string? tower;
+            DateTime? drawingDate;
+            await using (var reader = await drawing.ExecuteReaderAsync(cancellationToken))
+            {
+                if (!await reader.ReadAsync(cancellationToken))
+                    return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
+                projectName = reader.GetString(0);
+                title = reader.GetString(1);
+                description = reader.IsDBNull(2) ? null : reader.GetString(2);
+                level = reader.IsDBNull(3) ? null : reader.GetString(3);
+                tower = reader.IsDBNull(4) ? null : reader.GetString(4);
+                drawingDate = reader.IsDBNull(5) ? null : reader.GetDateTime(5);
+            }
+
+            string? revisionCode = null;
+            if (versionId is Guid existingVersionId)
+            {
+                await using var verifyVersion = connection.CreateCommand();
+                verifyVersion.Transaction = transaction;
+                verifyVersion.CommandText = """
+                    SELECT RevisionCode FROM dbo.DrawingVersions
+                    WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId AND DrawingVersionId=@VersionId;
+                    """;
+                verifyVersion.Parameters.AddWithValue("@ProjectId", projectId);
+                verifyVersion.Parameters.AddWithValue("@DrawingId", drawingId);
+                verifyVersion.Parameters.AddWithValue("@VersionId", existingVersionId);
+                revisionCode = await verifyVersion.ExecuteScalarAsync(cancellationToken) as string;
+                if (revisionCode is null)
+                    return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "DRAWING_VERSION_NOT_FOUND", "Drawing revision not found.");
+            }
+
+            var uploaded = await storage.UploadAsync(projectId, drawingId, projectName, request.Body, cancellationToken);
+            storagePath = uploaded.StoragePath;
+            if (uploaded.Length == 0)
+                return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "EMPTY_FILE", "Select a non-empty drawing file.");
+            if (uploaded.Length > MaxDrawingFileSize)
+                return await ApiHelpers.Problem(request, HttpStatusCode.RequestEntityTooLarge, "FILE_TOO_LARGE", "Drawing files must be 50 MB or smaller.");
+
+            if (versionId is Guid replaceVersionId)
+            {
+                await using var replace = connection.CreateCommand();
+                replace.Transaction = transaction;
+                replace.CommandText = """
+                    UPDATE dbo.DrawingVersions
+                    SET DrawingFilePath=@Path, FileName=@FileName, FileType=@FileType, FileSize=@FileSize,
+                        UploadedAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME(), UploadedBy=@UserId
+                    WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId AND DrawingVersionId=@VersionId;
+                    UPDATE d
+                    SET DrawingFilePath=@Path, FileName=@FileName, FileType=@FileType, FileSize=@FileSize,
+                        UploadedAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME(), UploadedBy=@UserId
+                    FROM dbo.Drawings d
+                    INNER JOIN dbo.DrawingVersions v ON v.DrawingId=d.DrawingId
+                    WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId
+                      AND v.DrawingVersionId=@VersionId AND v.IsCurrent=1;
+                    """;
+                AddFileParameters(replace, projectId, drawingId, replaceVersionId, uploaded.Length, storagePath, fileName, extension);
+                await replace.ExecuteNonQueryAsync(cancellationToken);
+            }
+            else
+            {
+                await using var nextRevision = connection.CreateCommand();
+                nextRevision.Transaction = transaction;
+                nextRevision.CommandText = """
+                    SELECT COUNT_BIG(*),
+                           MAX(CASE WHEN RevisionCode LIKE N'R%' THEN TRY_CONVERT(INT, SUBSTRING(RevisionCode, 2, 29)) END)
+                    FROM dbo.DrawingVersions WITH (UPDLOCK, HOLDLOCK)
+                    WHERE DrawingId=@DrawingId;
+                    """;
+                nextRevision.Parameters.AddWithValue("@DrawingId", drawingId);
+                long versionCount;
+                int? latestRevisionNumber;
+                await using (var reader = await nextRevision.ExecuteReaderAsync(cancellationToken))
+                {
+                    await reader.ReadAsync(cancellationToken);
+                    versionCount = reader.GetInt64(0);
+                    latestRevisionNumber = reader.IsDBNull(1) ? null : reader.GetInt32(1);
+                }
+                revisionCode = versionCount == 0
+                    ? "R0"
+                    : $"R{(latestRevisionNumber is int latest ? latest + 1 : (int)versionCount)}";
+                await using var clearCurrent = connection.CreateCommand();
+                clearCurrent.Transaction = transaction;
+                clearCurrent.CommandText = "UPDATE dbo.DrawingVersions SET IsCurrent=0 WHERE DrawingId=@DrawingId AND IsCurrent=1;";
+                clearCurrent.Parameters.AddWithValue("@DrawingId", drawingId);
+                await clearCurrent.ExecuteNonQueryAsync(cancellationToken);
+
+                await using var insert = connection.CreateCommand();
+                insert.Transaction = transaction;
+                insert.CommandText = """
+                    INSERT INTO dbo.DrawingVersions
+                        (ProjectId, DrawingId, RevisionCode, Title, Description, Level, Tower, DrawingDate,
+                         DrawingFilePath, FileName, FileType, FileSize, IsCurrent, UploadedBy, UploadedAt)
+                    VALUES
+                        (@ProjectId, @DrawingId, @RevisionCode, @Title, @Description, @Level, @Tower, @DrawingDate,
+                         @Path, @FileName, @FileType, @FileSize, 1, @UserId, SYSUTCDATETIME());
+                    UPDATE dbo.Drawings
+                    SET Title=@Title, Description=@Description, Level=@Level, FloorLevel=@Level, Tower=@Tower,
+                        Revision=@RevisionCode, DrawingDate=@DrawingDate, DrawingFilePath=@Path, FileName=@FileName,
+                        FileType=@FileType, FileSize=@FileSize, UploadedBy=@UserId,
+                        UploadedAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME()
+                    WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;
+                    """;
+                insert.Parameters.AddWithValue("@ProjectId", projectId);
+                insert.Parameters.AddWithValue("@DrawingId", drawingId);
+                insert.Parameters.AddWithValue("@RevisionCode", revisionCode);
+                insert.Parameters.AddWithValue("@Title", title);
+                insert.Parameters.AddWithValue("@Description", (object?)description ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@Level", (object?)level ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@Tower", (object?)tower ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@DrawingDate", (object?)drawingDate ?? DBNull.Value);
+                insert.Parameters.AddWithValue("@Path", storagePath);
+                insert.Parameters.AddWithValue("@FileName", fileName);
+                insert.Parameters.AddWithValue("@FileType", extension);
+                insert.Parameters.AddWithValue("@FileSize", uploaded.Length);
+                insert.Parameters.AddWithValue("@UserId", Guid.Parse("10000000-0000-0000-0000-000000000001"));
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            persisted = true;
+            return await ApiHelpers.Json(request, HttpStatusCode.OK, new
+            {
+                drawingId,
+                revision = revisionCode,
+                drawingFilePath = storagePath,
+                fileName,
+                fileType = extension,
+                fileSize = uploaded.Length
+            });
         }
         catch
         {
-            try
-            {
-                await storage.DeleteAsync(projectId, drawingId, storagePath, CancellationToken.None);
-            }
-            catch (Exception cleanupError)
-            {
-                logger.LogError(cleanupError, "Unable to clean up an unregistered upload for drawing {DrawingId}.", drawingId);
-            }
+            await transaction.RollbackAsync(CancellationToken.None);
             throw;
         }
-        if (updated == 0)
+        finally
         {
-            await storage.DeleteAsync(projectId, drawingId, storagePath, cancellationToken);
-            return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
+            if (storagePath is not null && !persisted)
+                await CleanUpUpload(projectId, drawingId, storagePath);
         }
-
-        return await ApiHelpers.Json(request, HttpStatusCode.OK, new
-        {
-            drawingId,
-            drawingFilePath = storagePath,
-            fileName,
-            fileType = extension,
-            fileSize = uploaded.Length
-        });
     }
 
     [Function("DownloadProjectDrawing")]
@@ -128,12 +228,28 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
             return await StorageUnavailable(request);
 
         var projectId = ApiHelpers.GetProjectId(request);
+        Guid? versionId = null;
+        if (!string.IsNullOrWhiteSpace(request.Query["revisionId"]))
+        {
+            if (!Guid.TryParse(request.Query["revisionId"], out var parsedVersionId))
+                return await ApiHelpers.Problem(request, HttpStatusCode.BadRequest, "VALIDATION_ERROR", "A valid revision id is required.");
+            versionId = parsedVersionId;
+        }
         await using var connection = ApiHelpers.Connection();
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT DrawingFilePath, FileName FROM dbo.Drawings WHERE ProjectId=@ProjectId AND DrawingId=@DrawingId;";
+        command.CommandText = """
+            SELECT COALESCE(v.DrawingFilePath, d.DrawingFilePath), COALESCE(v.FileName, d.FileName)
+            FROM dbo.Drawings d
+            LEFT JOIN dbo.DrawingVersions v
+              ON v.ProjectId=d.ProjectId AND v.DrawingId=d.DrawingId
+             AND v.DrawingVersionId=@VersionId
+            WHERE d.ProjectId=@ProjectId AND d.DrawingId=@DrawingId
+              AND (@VersionId IS NULL OR v.DrawingVersionId IS NOT NULL);
+            """;
         command.Parameters.AddWithValue("@ProjectId", projectId);
         command.Parameters.AddWithValue("@DrawingId", drawingId);
+        command.Parameters.AddWithValue("@VersionId", (object?)versionId ?? DBNull.Value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
             return await ApiHelpers.Problem(request, HttpStatusCode.NotFound, "PROJECT_ACCESS_DENIED", "Drawing not found.");
@@ -226,6 +342,32 @@ public sealed class FileFunctions(IDrawingFileStorage storage, ILogger<FileFunct
     private static Task<HttpResponseData> FileNotFound(HttpRequestData request) =>
         ApiHelpers.Problem(request, HttpStatusCode.NotFound, "DRAWING_FILE_NOT_FOUND",
             "The drawing file is not available in this environment. Select and upload the original file again.");
+
+    private async Task CleanUpUpload(Guid projectId, Guid drawingId, string storagePath)
+    {
+        try
+        {
+            await storage.DeleteAsync(projectId, drawingId, storagePath, CancellationToken.None);
+        }
+        catch (Exception cleanupError)
+        {
+            logger.LogError(cleanupError, "Unable to clean up an unregistered upload for drawing {DrawingId}.", drawingId);
+        }
+    }
+
+    private static void AddFileParameters(
+        SqlCommand command, Guid projectId, Guid drawingId, Guid versionId, long fileSize,
+        string storagePath, string fileName, string extension)
+    {
+        command.Parameters.AddWithValue("@ProjectId", projectId);
+        command.Parameters.AddWithValue("@DrawingId", drawingId);
+        command.Parameters.AddWithValue("@VersionId", versionId);
+        command.Parameters.AddWithValue("@Path", storagePath);
+        command.Parameters.AddWithValue("@FileName", fileName);
+        command.Parameters.AddWithValue("@FileType", extension);
+        command.Parameters.AddWithValue("@FileSize", fileSize);
+        command.Parameters.AddWithValue("@UserId", Guid.Parse("10000000-0000-0000-0000-000000000001"));
+    }
 
     private sealed record DownloadTicket(Guid ProjectId, Guid DrawingId, string StoragePath, string FileName, DateTimeOffset ExpiresAtUtc);
 }
