@@ -66,6 +66,7 @@ type IconName =
   | 'arrow'
   | 'building'
   | 'file'
+  | 'storage'
   | 'check'
   | 'clock'
   | 'logout'
@@ -84,6 +85,7 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
     building: <><rect x="4" y="2" width="16" height="20" rx="2" /><path d="M9 22v-4h6v4M8 6h2M14 6h2M8 10h2M14 10h2M8 14h2M14 14h2" /></>,
     file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /></>,
+    storage: <><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z" /><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" /></>,
     check: <path d="m5 12 4 4L19 6" />,
     clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
     logout: <><path d="M10 17l5-5-5-5" /><path d="M15 12H3" /><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /></>,
@@ -198,8 +200,8 @@ function LandingPage() {
           <div className="hero-grid" />
           <div className="hero-copy">
             <div className="release-chip"><span className="pulse-dot" /> Drawing register live <span>Beta</span></div>
-            <h1>Build with confidence.<br /><em>using DrawingHub.</em></h1>
-            <p>Find construction drawings and keep their current project metadata together in one clear register.</p>
+            <h1>Find the right drawing.<br /><em>Keep work moving.</em></h1>
+            <p>Stop losing site time searching for the latest civil, plumbing or mechanical drawing. Keep project drawings, revisions and locations in one searchable register, so your team can find what it needs and get on with the work.</p>
           </div>
           <div className="hero-visual sample-drawing">
             <DrawingPreview sample />
@@ -578,7 +580,7 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
   }, [projectId])
   const metrics = dashboard ? [
     ['layers', 'Total drawings', dashboard.totalDrawings, 'Registered in this project'],
-    ['file', 'Drawing storage', formatStorageSize(storageUsedBytes), 'Across all project drawings'],
+    ['storage', 'Drawing storage', formatStorageSize(storageUsedBytes), `Your project has used ${formatStorageSize(storageUsedBytes)} to store drawings`],
   ] : []
   return (
     <>
@@ -589,13 +591,13 @@ function DashboardPage({ project, user }: { project: CurrentProject; user: Signe
           <div className="page-heading dashboard-heading">
             <div className="dashboard-welcome">
               <h1>Welcome, {firstName}.</h1>
-              <p className="dashboard-subtitle" title={`Drawing and storage overview for ${project.name}.`}>Drawing and storage overview for {project.name}.</p>
+              <p className="dashboard-subtitle" title={`Drawing and storage overview for your Project: ${project.name}.`}>Drawing and storage overview for your Project: {project.name}.</p>
             </div>
             <div className="quick-actions">
               <button className="button primary" onClick={() => navigate(`/projects/${projectId}/drawings/new`)}><Icon name="plus" /> Add drawing</button>
             </div>
           </div>
-          <div className="metric-grid">{metrics.map(([icon, label, value, caption]) => <article className="metric-card" key={label as string}><div className="metric-icon"><Icon name={icon as IconName} /></div><div><small>{label}</small><strong>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</strong><span>{caption}</span></div></article>)}</div>
+          <div className="metric-grid">{metrics.map(([icon, label, value, caption]) => <article className={`metric-card${label === 'Drawing storage' ? ' metric-card-storage' : ''}`} key={label as string}><div className="metric-icon"><Icon name={icon as IconName} /></div><div><small>{label}</small><strong>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</strong><span>{caption}</span></div></article>)}</div>
           <div className="dashboard-grid">
             <section className="panel-card register-panel">
               <div className="panel-title"><div><span className="section-kicker">DRAWING REGISTER</span><h2>Recent drawings</h2></div><button className="text-button" onClick={() => navigate(`/projects/${projectId}/drawings`)}>View register <Icon name="arrow" size={15} /></button></div>

@@ -427,11 +427,11 @@ export default function App() {
                 <Text style={styles.livePillText}>Drawing register live</Text>
                 <Text style={styles.betaTag}>Beta</Text>
               </View>
-              <Text style={styles.welcomeTitle}>Build with confidence.</Text>
-              <Text style={styles.welcomeTitleAccent}>using DrawingHub.</Text>
+              <Text style={styles.welcomeTitle}>Find the right drawing.</Text>
+              <Text style={styles.welcomeTitleAccent}>Keep work moving.</Text>
               <View style={styles.titleUnderline} />
               <Text style={styles.welcomeDescription}>
-                Find construction drawings and keep their current project metadata together in one clear register.
+                Stop losing site time searching for the latest civil, plumbing or mechanical drawing. Keep project drawings, revisions and locations in one searchable register, so your team can find what it needs and get on with the work.
               </Text>
             </View>
           </View>
@@ -555,7 +555,7 @@ export default function App() {
               <View style={styles.pageHeading}>
                 <Text style={[styles.pageTitle, styles.dashboardPageTitle]}>Welcome, {user?.displayName.split(/\s+/)[0] ?? 'there'}.</Text>
                 <Text style={[styles.pageSubtitle, styles.dashboardPageSubtitle]} numberOfLines={1}>
-                  Drawing and storage overview for {project?.name ?? 'your project'}.
+                  Drawing and storage overview for your Project: {project?.name ?? 'your project'}.
                 </Text>
               </View>
               {loading || !dashboard ? (
@@ -564,7 +564,11 @@ export default function App() {
                 <>
                   <View style={styles.metricGrid}>
                     <MetricCard label="Drawings" value={dashboard.totalDrawings} detail="Registered" />
-                    <MetricCard label="Drawing storage" value={formatStorageSize(storageUsedBytes)} detail="Across all project drawings" />
+                    <MetricCard
+                      label="Drawing storage"
+                      value={formatStorageSize(storageUsedBytes)}
+                      detail={`Your project has used ${formatStorageSize(storageUsedBytes)} to store drawings`}
+                    />
                   </View>
                   <View style={styles.sectionHeader}>
                     <Text style={styles.sectionTitle}>Recent drawings</Text>
@@ -856,9 +860,19 @@ export default function App() {
 function MetricCard({ label, value, detail, accent = false }: { label: string; value: number | string; detail: string; accent?: boolean }) {
   return (
     <View style={[styles.metricCard, accent && styles.metricCardAccent]}>
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</Text>
-      <Text style={styles.metricDetail}>{detail}</Text>
+      <View style={styles.metricCardContent}>
+        <View>
+          <Text style={styles.metricLabel}>{label}</Text>
+          <Text style={styles.metricValue}>{typeof value === 'number' ? String(value).padStart(2, '0') : value}</Text>
+          <Text style={styles.metricDetail}>{detail}</Text>
+        </View>
+        {label === 'Drawing storage' && (
+          <View style={styles.metricStorageIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={styles.metricStorageTop} />
+            <View style={styles.metricStorageMiddle} />
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -1310,6 +1324,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     padding: 14,
   },
+  metricCardContent: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 },
+  metricStorageIcon: { width: 34, height: 30, marginTop: 1, borderWidth: 1.8, borderColor: '#0874ca', borderRadius: 6, overflow: 'hidden', opacity: 0.85, justifyContent: 'space-evenly' },
+  metricStorageTop: { height: 8, marginHorizontal: -1, borderWidth: 1.5, borderColor: '#0874ca', borderRadius: 17 },
+  metricStorageMiddle: { height: 8, marginHorizontal: -1, borderWidth: 1.5, borderColor: '#0874ca', borderRadius: 17 },
   metricCardAccent: { borderLeftWidth: 3, borderLeftColor: colors.green },
   metricLabel: { color: '#7d8799', fontSize: 11, fontWeight: '700' },
   metricValue: { marginTop: 7, color: colors.navy, fontSize: 28, lineHeight: 32, fontWeight: '800' },
